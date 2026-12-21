@@ -135,6 +135,8 @@ struct KRAFT_API Platform {
     static void* MemCpy(void* dst, const void* src, u64 size);
     static void* MemSet(void* region, int value, u64 size);
     static int MemCmp(const void* a, const void* b, u64 size);
+    static void* MemMove(void* dst, const void* src, u64 size);
+    static const void* MemChr(const void* region, int value, u64 size);
 
     // Console
     // Foreground colors

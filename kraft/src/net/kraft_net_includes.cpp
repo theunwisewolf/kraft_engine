@@ -1,5 +1,6 @@
 #include "kraft_http.cpp"
 #include "kraft_connection.cpp"
+#include "kraft_websocket.cpp"
 
 #if defined(KRAFT_PLATFORM_WINDOWS)
 #include "windows/kraft_win32_http.cpp"

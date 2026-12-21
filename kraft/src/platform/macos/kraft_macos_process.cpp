@@ -32,6 +32,7 @@ struct Process {
     pid_t id;
     int events; // a kqueue told about the program exiting and about output arriving
     bool detached;
+    bool keep_running;
     MacProcessPipe output;
     MacProcessPipe errors;
     u64 output_limit;
@@ -228,6 +229,7 @@ Process* ProcessStart(ProcessOptions* options, ProcessStartStatus* out_status) {
     Process* process = ArenaPush(arena, Process);
     process->arena = arena;
     process->detached = options->detached;
+    process->keep_running = options->keep_running;
     process->output_limit = options->output_limit;
     process->exit_code = -1;
     process->events = -1;
@@ -417,7 +419,7 @@ void ProcessFree(Process* process) {
         return;
     }
 
-    if (process->detached) {
+    if (process->detached || (process->keep_running && !MacProcessExited(process))) {
         MacProcessReapWhenDone(process->id);
     } else {
         // What the program started goes with it, as closing its job does on Windows

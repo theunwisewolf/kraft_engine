@@ -76,6 +76,9 @@ KRAFT_API String8 PathJoin(ArenaAllocator* arena, String8 path1, String8 path2);
 // Converts a relative path to an absolute path
 KRAFT_API String8 AbsolutePath(ArenaAllocator* arena, String8 path);
 
+// Returns true if the path starts at a drive or a root, with either slash
+KRAFT_API bool IsAbsolutePath(String8 path);
+
 // [DEPRECATED]: Use the one with the arena_allocator
 // out_buffer, if null is allocated and must be freed by the caller
 KRAFT_API bool ReadAllBytes(FileHandle* handle, u8** out_buffer, u64* bytes_read = nullptr);
@@ -149,7 +152,8 @@ struct FileIdentity {
     u64 index;
 };
 
-// Fills `out` with the identity of what `path` names, following links; returns false if there is nothing there
+// Fills `out` with the identity of what `path` names, following links, mapped drives and network paths to it; returns
+// false if there is nothing there
 KRAFT_API bool GetFileIdentity(String8 path, FileIdentity* out);
 
 // Moves the given path

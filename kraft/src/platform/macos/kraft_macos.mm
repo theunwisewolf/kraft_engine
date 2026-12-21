@@ -186,6 +186,14 @@ int Platform::MemCmp(const void* a, const void* b, u64 size) {
     return memcmp(a, b, size);
 }
 
+void* Platform::MemMove(void* dst, const void* src, u64 size) {
+    return memmove(dst, src, size);
+}
+
+const void* Platform::MemChr(const void* region, int value, u64 size) {
+    return memchr(region, value, size);
+}
+
 // ------------------------------------------
 // Console Specific Functions
 // ------------------------------------------

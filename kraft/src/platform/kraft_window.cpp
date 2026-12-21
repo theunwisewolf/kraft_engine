@@ -22,8 +22,7 @@
 namespace kraft {
 
 WindowEvent* WindowEventQueue::PushDrop(int path_count, const char** paths) {
-    drop_path_count = 0;
-    drop_path_storage_used = 0;
+    u32 first_path = drop_path_count;
     for (int path_index = 0; path_index < path_count && drop_path_count < KRAFT_MAX_DROP_PATHS; path_index++) {
         u64 length = CStringLength((u8*)paths[path_index]);
         if (drop_path_storage_used + length + 1 > KRAFT_DROP_PATH_STORAGE_SIZE)
@@ -38,8 +37,8 @@ WindowEvent* WindowEventQueue::PushDrop(int path_count, const char** paths) {
 
     WindowEvent* event = Push(WINDOW_EVENT_DROP);
     if (event) {
-        event->paths = drop_paths;
-        event->path_count = drop_path_count;
+        event->paths = drop_paths + first_path;
+        event->path_count = drop_path_count - first_path;
     }
 
     return event;

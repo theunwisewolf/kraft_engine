@@ -56,9 +56,9 @@ KRAFT_API void* Malloc(uint64_t size, MemoryTag tag, bool zero) {
     return retval;
 }
 
-KRAFT_API void* Realloc(void* region, u64 size, MemoryTag tag) {
-    g_MemoryStats.Allocated += size;
-    g_MemoryStats.AllocationsByTag[tag] += size;
+KRAFT_API void* Realloc(void* region, u64 old_size, u64 size, MemoryTag tag) {
+    g_MemoryStats.Allocated += size - old_size;
+    g_MemoryStats.AllocationsByTag[tag] += size - old_size;
 
     return Platform::Realloc(region, size, false);
 }
@@ -114,6 +114,14 @@ KRAFT_API void MemCpy(MemoryBlock dst, MemoryBlock src, u64 size) {
 
 KRAFT_API int MemCmp(const void* a, const void* b, u64 size) {
     return Platform::MemCmp(a, b, size);
+}
+
+KRAFT_API void MemMove(void* dst, void const* src, u64 size) {
+    Platform::MemMove(dst, src, size);
+}
+
+KRAFT_API const void* MemChr(const void* region, int value, u64 size) {
+    return Platform::MemChr(region, value, size);
 }
 
 KRAFT_API void PrintDebugMemoryInfo() {

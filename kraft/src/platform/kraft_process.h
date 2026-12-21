@@ -30,6 +30,10 @@ struct ProcessOptions {
     // Leaves the program running after ProcessFree, for starting another app
     // Without it, ProcessFree ends the program and everything it started
     bool detached;
+
+    // Leaves the program running after ProcessFree and after this process exits, as `detached` does, while its output
+    // is still captured until ProcessFree and ProcessKill still ends it
+    bool keep_running;
 };
 
 enum ProcessStartStatus {

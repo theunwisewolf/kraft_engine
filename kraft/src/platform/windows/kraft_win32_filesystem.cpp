@@ -311,26 +311,61 @@ KRAFT_API bool RemoveLink(String8 path) {
     return removed;
 }
 
+// Hashes the volume an open file's final path starts with, "server\share" or "C:", in lower case
+static u64 Win32VolumeNameHash(ArenaAllocator* arena, HANDLE file) {
+    DWORD count = GetFinalPathNameByHandleW(file, nullptr, 0, VOLUME_NAME_DOS);
+    if (count == 0) {
+        return 0;
+    }
+
+    WCHAR* final_path = ArenaPushArray(arena, WCHAR, count);
+    count = GetFinalPathNameByHandleW(file, final_path, count, VOLUME_NAME_DOS);
+    if (count == 0) {
+        return 0;
+    }
+
+    DWORD start = 4;
+    u32 separators = 1;
+    if (count > 8 && wcsncmp(final_path, L"\\\\?\\UNC\\", 8) == 0) {
+        start = 8;
+        separators = 2;
+    }
+
+    DWORD end = start;
+    for (u32 seen = 0; end < count; end++) {
+        if (final_path[end] == L'\\' && ++seen == separators) {
+            break;
+        }
+    }
+
+    CharLowerBuffW(final_path + start, end - start);
+
+    return FNV1AHashBytes((const u8*)(final_path + start), (u64)(end - start) * sizeof(WCHAR));
+}
+
 KRAFT_API bool GetFileIdentity(String8 path, FileIdentity* out) {
     *out = {};
     TempArena scratch = ScratchBegin(0, 0);
     HANDLE file = CreateFileW(Win32WidePath(scratch.arena, path), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    ScratchEnd(scratch);
     if (file == INVALID_HANDLE_VALUE) {
+        ScratchEnd(scratch);
         return false;
     }
 
     BY_HANDLE_FILE_INFORMATION info = {};
     bool known = GetFileInformationByHandle(file, &info) != 0;
-    CloseHandle(file);
-    if (!known) {
-        return false;
+    if (known) {
+        out->volume = info.dwVolumeSerialNumber;
+        out->index = ((u64)info.nFileIndexHigh << 32) | info.nFileIndexLow;
+        // WSL's shares have no serial and number files per distro, so the share's name tells them apart
+        if (out->volume == 0) {
+            out->volume = Win32VolumeNameHash(scratch.arena, file);
+        }
     }
+    CloseHandle(file);
+    ScratchEnd(scratch);
 
-    out->volume = info.dwVolumeSerialNumber;
-    out->index = ((u64)info.nFileIndexHigh << 32) | info.nFileIndexLow;
-
-    return true;
+    return known;
 }
 
 KRAFT_API FileReadStatus ReadEntireFile(ArenaAllocator* arena, String8 path, String8* out_contents) {

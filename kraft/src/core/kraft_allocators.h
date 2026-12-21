@@ -60,6 +60,8 @@ struct TempArena {
 };
 
 ArenaAllocator* CreateArena(ArenaCreateOptions options);
+// Returns an arena with room for size bytes pushed into it, with a little more for their alignment, committed as it fills
+ArenaAllocator* CreateArenaFor(u64 size);
 void DecommitArenaAbove(ArenaAllocator* arena, u64 position); // give back everything past a point
 void DestroyArena(ArenaAllocator* arena);
 u64 ArenaPosition(ArenaAllocator* arena);
@@ -69,10 +71,17 @@ u64 ArenaResidentBytes(ArenaAllocator* arena);
 
 // Returns how much of all the arenas there are is in physical memory, in bytes
 u64 ArenasResidentBytes();
+// Returns how many arenas have been created and not destroyed
+u64 ArenasLiveCount();
 
 void ArenaPop(ArenaAllocator* arena, u64 size);
 void ArenaPopToPosition(ArenaAllocator* arena, u64 position);
 void ArenaClear(ArenaAllocator* arena);
+// For an arena kept for one array, which grows and shrinks in place and never moves. Returns the array's start with
+// size bytes of it in the arena, or null when the arena cannot hold that many
+void* ArenaArrayResize(ArenaAllocator* arena, u64 size);
+// Returns how many more bytes the arena can take
+u64 ArenaRoomLeft(ArenaAllocator* arena);
 char* ArenaPushString(ArenaAllocator* arena, const char* src, u64 length);
 String8 ArenaPushString8Empty(ArenaAllocator* arena, u64 size);
 String8 ArenaPushString8Copy(ArenaAllocator* arena, String8 str);

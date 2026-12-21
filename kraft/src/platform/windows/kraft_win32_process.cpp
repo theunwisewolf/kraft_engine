@@ -25,6 +25,7 @@ struct Process {
     HANDLE handle;
     HANDLE job;
     bool detached;
+    bool keep_running;
     Win32ProcessPipe output;
     Win32ProcessPipe errors;
     u64 output_limit;
@@ -257,6 +258,7 @@ Process* ProcessStart(ProcessOptions* options, ProcessStartStatus* out_status) {
     Process* process = ArenaPush(arena, Process);
     process->arena = arena;
     process->detached = options->detached;
+    process->keep_running = options->keep_running;
     process->output_limit = options->output_limit;
     process->exit_code = -1;
 
@@ -280,7 +282,7 @@ Process* ProcessStart(ProcessOptions* options, ProcessStartStatus* out_status) {
 
     if (!options->detached) {
         process->job = CreateJobObjectW(nullptr, nullptr);
-        if (process->job) {
+        if (process->job && !options->keep_running) {
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
             SetInformationJobObject(process->job, JobObjectExtendedLimitInformation, &limits, sizeof(limits));
@@ -439,7 +441,7 @@ void ProcessFree(Process* process) {
         return;
     }
 
-    if (!process->detached && !process->exited) {
+    if (!process->detached && !process->keep_running && !process->exited) {
         ProcessKill(process);
         WaitForSingleObject(process->handle, 5000);
     }

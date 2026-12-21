@@ -250,6 +250,117 @@ bool StringParseU32(String8 str, u32* out_value) {
     return true;
 }
 
+bool StringParseF64(String8 str, f64* out_value) {
+    u64 at = 0;
+    b32 negative = at < str.count && str.ptr[at] == '-';
+    if (negative) {
+        at++;
+    }
+
+    u64 mantissa = 0;
+    u64 digits = 0;
+    u64 fraction_digits = 0;
+    b32 point = false;
+    for (; at < str.count; at++) {
+        u8 character = str.ptr[at];
+        if (character == '.' && !point) {
+            point = true;
+            continue;
+        }
+        if (!CharIsDigit(character) || digits == 18) {
+            return false;
+        }
+        mantissa = mantissa * 10 + (u64)(character - '0');
+        digits++;
+        fraction_digits += point ? 1 : 0;
+    }
+
+    if (digits == 0) {
+        return false;
+    }
+
+    f64 scale = 1.0;
+    for (u64 index = 0; index < fraction_digits; index++) {
+        scale *= 10.0;
+    }
+
+    *out_value = (negative ? -1.0 : 1.0) * (f64)mantissa / scale;
+    return true;
+}
+
+u64 StringCopyToBuffer(String8 str, char* buffer, u64 capacity) {
+    if (capacity == 0) {
+        return 0;
+    }
+
+    u64 count = str.count < capacity ? str.count : capacity - 1;
+    while (count > 0 && count < str.count && (str.ptr[count] & 0xC0) == 0x80) {
+        count--;
+    }
+
+    MemCpy(buffer, str.ptr, count);
+    buffer[count] = 0;
+    return count;
+}
+
+bool StringParseDurationMs(String8 str, u64* out_ms) {
+    str = StringTrim(str);
+    u64 at = 0;
+    u64 digits = 0;
+    u64 whole = 0;
+    while (at < str.count && CharIsDigit(str.ptr[at])) {
+        if (whole >= 1000000000000000ull) {
+            return false;
+        }
+
+        whole = whole * 10 + (u64)(str.ptr[at] - '0');
+        digits++;
+        at++;
+    }
+
+    u64 thousandths = 0;
+    if (at < str.count && str.ptr[at] == '.') {
+        at++;
+        u64 place = 100;
+        while (at < str.count && CharIsDigit(str.ptr[at])) {
+            thousandths += (u64)(str.ptr[at] - '0') * place;
+            place /= 10;
+            digits++;
+            at++;
+        }
+    }
+
+    if (digits == 0) {
+        return false;
+    }
+
+    while (at < str.count && CharIsSpaceOrTab(str.ptr[at])) {
+        at++;
+    }
+
+    String8 unit = String8FromPtrAndLength(str.ptr + at, str.count - at);
+    u64 unit_ms = 0;
+    if (unit.count == 0 || StringEqualIgnoringCase(unit, S("s")) || StringEqualIgnoringCase(unit, S("sec"))) {
+        unit_ms = 1000;
+    } else if (StringEqualIgnoringCase(unit, S("ms"))) {
+        unit_ms = 1;
+    } else if (StringEqualIgnoringCase(unit, S("m")) || StringEqualIgnoringCase(unit, S("min"))) {
+        unit_ms = 60000;
+    } else if (StringEqualIgnoringCase(unit, S("h"))) {
+        unit_ms = 3600000;
+    } else {
+        return false;
+    }
+
+    u64 amount = whole * 1000 + thousandths;
+    if (amount > 0xFFFFFFFFFFFFFFFFull / unit_ms) {
+        return false;
+    }
+
+    *out_ms = amount * unit_ms / 1000;
+    return true;
+}
+
 String8 HexEncode(ArenaAllocator* arena, String8 bytes) {
     static const char digits[] = "0123456789abcdef";
     u8* out = ArenaPushArrayNoZero(arena, u8, bytes.count * 2 + 1);
@@ -502,6 +613,15 @@ u64 Utf8Next(const char* text, u64 length, u64 offset) {
     }
 
     return position;
+}
+
+u64 Utf8Count(String8 text) {
+    u64 count = 0;
+    for (u64 offset = 0; offset < text.count; offset = Utf8Next((const char*)text.ptr, text.count, offset)) {
+        count++;
+    }
+
+    return count;
 }
 
 } // namespace kraft

@@ -72,7 +72,8 @@ KRAFT_API void FreeBlock(MemoryBlock block);
 //
 // Normal malloc/free/realloc function wrappers
 //
-KRAFT_API void* Realloc(void* region, u64 size, MemoryTag tag);
+// Counts the difference from old_size, what the region was allocated with, under tag
+KRAFT_API void* Realloc(void* region, u64 old_size, u64 size, MemoryTag tag);
 KRAFT_API void* Realloc(void* region, u64 size);
 
 KRAFT_API
@@ -89,6 +90,10 @@ KRAFT_API void MemSet(MemoryBlock block, int value);
 KRAFT_API void MemCpy(void* dst, void const* src, u64 size);
 KRAFT_API void MemCpy(MemoryBlock dst, MemoryBlock src, u64 size);
 KRAFT_API int MemCmp(const void* a, const void* b, u64 size);
+// Copies size bytes from src to dst, the two allowed to overlap
+KRAFT_API void MemMove(void* dst, void const* src, u64 size);
+// Returns the first of size bytes at region that is value, or nullptr when none is
+KRAFT_API const void* MemChr(const void* region, int value, u64 size);
 KRAFT_API void PrintDebugMemoryInfo();
 KRAFT_API MemoryStatsOutput GetMemoryStats();
 

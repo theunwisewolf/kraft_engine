@@ -129,6 +129,16 @@ String8 StringUpper(ArenaAllocator* arena, String8 str);
 // False when it is empty, has anything but digits in it or is past what a u64 holds
 bool StringParseU64(String8 str, u64* out_value);
 bool StringParseU32(String8 str, u32* out_value);
+// Parses a decimal number such as "31.2", "-0.5" or "7"
+// false for anything else, an exponent or a space included
+bool StringParseF64(String8 str, f64* out_value);
+// Copies as much of str as fits in buffer, never half a character, and a 0 after it; returns the bytes copied
+u64 StringCopyToBuffer(String8 str, char* buffer, u64 capacity);
+
+// Parses time such as "5s", "500 ms", "1.5 s", "2 min" or "1h" in milliseconds,
+// a number alone being seconds
+// false for anything else
+bool StringParseDurationMs(String8 str, u64* out_ms);
 
 // Two lowercase hex digits a byte; null-terminated
 String8 HexEncode(ArenaAllocator* arena, String8 bytes);
@@ -159,6 +169,8 @@ u32 Utf8Encode(u32 codepoint, u8* out_bytes);
 u64 Utf8Previous(const char* text, u64 offset);
 // Returns where the codepoint after offset starts
 u64 Utf8Next(const char* text, u64 length, u64 offset);
+// Returns how many codepoints text holds, a stray continuation byte counting as one
+u64 Utf8Count(String8 text);
 
 } // namespace kraft
 

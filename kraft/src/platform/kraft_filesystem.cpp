@@ -40,23 +40,22 @@ bool OpenFile(String8 path, int mode, bool binary, FileHandle* result) {
         return {};
     }
 
-#if UNICODE && defined(KRAFT_PLATFORM_WINDOWS)
     TempArena scratch = ScratchBegin(0, 0);
-
-    int character_count = MultiByteToWideChar(CP_UTF8, 0, path.str, -1, NULL, 0);
+    String8 terminated = StringCopy(scratch.arena, path);
+#if UNICODE && defined(KRAFT_PLATFORM_WINDOWS)
+    int character_count = MultiByteToWideChar(CP_UTF8, 0, terminated.str, -1, NULL, 0);
     wchar_t* path_wide = ArenaPushArray(scratch.arena, wchar_t, character_count);
-    KASSERT(MultiByteToWideChar(CP_UTF8, 0, path.str, -1, path_wide, character_count));
+    KASSERT(MultiByteToWideChar(CP_UTF8, 0, terminated.str, -1, path_wide, character_count));
 
     character_count = MultiByteToWideChar(CP_UTF8, 0, mode_string, -1, NULL, 0);
     wchar_t* mode_wide = ArenaPushArray(scratch.arena, wchar_t, character_count);
     KASSERT(MultiByteToWideChar(CP_UTF8, 0, mode_string, -1, mode_wide, character_count));
 
     result->Handle = _wfopen(path_wide, mode_wide);
-
-    ScratchEnd(scratch);
 #else
-    result->Handle = fopen((char*)path.ptr, mode_string);
+    result->Handle = fopen((char*)terminated.ptr, mode_string);
 #endif
+    ScratchEnd(scratch);
 
 #if !defined(KRAFT_PLATFORM_WINDOWS)
     // A folder opens like a file here, as it does not on Windows
@@ -190,6 +189,13 @@ String8 CleanPath(ArenaAllocator* arena, String8 path) {
         buf[write_index++] = sep;
     }
 
+#if defined(KRAFT_PLATFORM_WINDOWS)
+    // A network path, \\server\share, keeps both of its leading separators
+    if (rooted && !has_drive && path.count >= 2 && (path.ptr[1] == '/' || path.ptr[1] == '\\')) {
+        buf[write_index++] = sep;
+    }
+#endif
+
     u32 dot_dot_limit = write_index; // We cannot backtrack past this point
 
     u32 read_index = has_drive ? (rooted ? 3 : 2) : (rooted ? 1 : 0);
@@ -211,7 +217,7 @@ String8 CleanPath(ArenaAllocator* arena, String8 path) {
             if (write_index > dot_dot_limit) {
                 // Back up to previous slash
                 write_index--;
-                while (write_index > dot_dot_limit && buf[write_index - 1] != sep) {
+                while (write_index > dot_dot_limit && buf[write_index] != sep) {
                     write_index--;
                 }
             } else if (!rooted) {
@@ -366,6 +372,10 @@ String8 AbsolutePath(ArenaAllocator* arena, String8 path) {
     result.ptr[len] = 0;
 
     return result;
+}
+
+bool IsAbsolutePath(String8 path) {
+    return path.count > 1 && (path.ptr[1] == ':' || path.ptr[0] == '/' || path.ptr[0] == '\\');
 }
 
 bool RemoveTree(String8 path) {

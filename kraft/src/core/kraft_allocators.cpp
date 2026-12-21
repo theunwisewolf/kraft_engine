@@ -83,6 +83,11 @@ ArenaAllocator* CreateArena(ArenaCreateOptions options) {
     return out_arena;
 }
 
+ArenaAllocator* CreateArenaFor(u64 size) {
+    u64 commit = size >= KRAFT_SIZE_MB(1) ? KRAFT_SIZE_KB(64) : KRAFT_SIZE_KB(4);
+    return CreateArena({.ChunkSize = size + sizeof(ArenaAllocator) + KRAFT_SIZE_KB(4), .Alignment = KRAFT_SIZE_KB(4), .CommitSize = commit});
+}
+
 void DestroyArena(ArenaAllocator* arena) {
     MutexLock(&g_live_arenas_lock);
     if (arena->previous_live) {
@@ -114,6 +119,17 @@ u64 ArenasResidentBytes() {
     MutexUnlock(&g_live_arenas_lock);
 
     return total;
+}
+
+u64 ArenasLiveCount() {
+    u64 count = 0;
+    MutexLock(&g_live_arenas_lock);
+    for (ArenaAllocator* arena = g_live_arenas; arena; arena = arena->next_live) {
+        count++;
+    }
+    MutexUnlock(&g_live_arenas_lock);
+
+    return count;
 }
 
 void DecommitArenaAbove(ArenaAllocator* arena, u64 position) {
@@ -164,6 +180,27 @@ void ArenaPopToPosition(ArenaAllocator* arena, u64 position) {
 
 void ArenaClear(ArenaAllocator* arena) {
     ArenaPopToPosition(arena, sizeof(ArenaAllocator));
+}
+
+#define KRAFT_ARENA_ARRAY_ALIGNMENT 64
+
+void* ArenaArrayResize(ArenaAllocator* arena, u64 size) {
+    u64 start = AlignPow2((u64)sizeof(ArenaAllocator), (u64)KRAFT_ARENA_ARRAY_ALIGNMENT);
+    if (start + size > arena->capacity) {
+        return nullptr;
+    }
+    u64 end = start + size;
+    if (end > arena->position) {
+        arena->Push(end - arena->position, 1, false);
+    } else if (end < arena->position) {
+        ArenaPopToPosition(arena, end);
+    }
+
+    return arena->base_ptr + start;
+}
+
+u64 ArenaRoomLeft(ArenaAllocator* arena) {
+    return arena->capacity > arena->position ? arena->capacity - arena->position : 0;
 }
 
 String8 ArenaPushString8Empty(ArenaAllocator* arena, u64 size) {
