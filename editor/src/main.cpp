@@ -2,7 +2,7 @@
 #include <core/kraft_asserts.h>
 #include <core/kraft_engine.h>
 #include <core/kraft_events.h>
-#include <core/kraft_input.h>
+#include <platform/kraft_input.h>
 #include <core/kraft_log.h>
 #include <core/kraft_string.h>
 #include <platform/kraft_filesystem.h>

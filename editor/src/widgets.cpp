@@ -3,7 +3,7 @@
 #include <containers/kraft_array.h>
 #include <containers/kraft_hashmap.h>
 #include <core/kraft_engine.h>
-#include <core/kraft_input.h>
+#include <platform/kraft_input.h>
 #include <core/kraft_log.h>
 #include <renderer/kraft_renderer_frontend.h>
 #include <resources/kraft_resource_types.h>
