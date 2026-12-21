@@ -1059,6 +1059,48 @@ KRAFT_API Mat4f RotationMatrixFromEulerAngles(f32 rotationXRadians, f32 rotation
 
 KRAFT_API Mat4f LookAt(Vec3f Eye, Vec3f Center, Vec3f Up);
 
+KRAFT_INLINE Vec4f ColorFromHsv(f32 hue, f32 saturation, f32 value, f32 alpha) {
+    f32 turns = (hue - floorf(hue)) * 6.0f;
+    i32 sector = (i32)turns;
+    f32 fraction = turns - (f32)sector;
+    f32 low = value * (1.0f - saturation);
+    f32 falling = value * (1.0f - saturation * fraction);
+    f32 rising = value * (1.0f - saturation * (1.0f - fraction));
+
+    switch (sector % 6) {
+    case 0:  return Vec4f(value, rising, low, alpha);
+    case 1:  return Vec4f(falling, value, low, alpha);
+    case 2:  return Vec4f(low, value, rising, alpha);
+    case 3:  return Vec4f(low, falling, value, alpha);
+    case 4:  return Vec4f(rising, low, value, alpha);
+    default: return Vec4f(value, low, falling, alpha);
+    }
+}
+
+KRAFT_INLINE void ColorToHsv(Vec4f color, f32* out_hue, f32* out_saturation, f32* out_value) {
+    f32 high = color.r > color.g ? (color.r > color.b ? color.r : color.b) : (color.g > color.b ? color.g : color.b);
+    f32 low = color.r < color.g ? (color.r < color.b ? color.r : color.b) : (color.g < color.b ? color.g : color.b);
+    f32 range = high - low;
+    f32 hue = 0.0f;
+    if (range > 0.0f) {
+        if (high == color.r) {
+            hue = (color.g - color.b) / range;
+        } else if (high == color.g) {
+            hue = 2.0f + (color.b - color.r) / range;
+        } else {
+            hue = 4.0f + (color.r - color.g) / range;
+        }
+        hue /= 6.0f;
+        if (hue < 0.0f) {
+            hue += 1.0f;
+        }
+    }
+
+    *out_hue = hue;
+    *out_saturation = high > 0.0f ? range / high : 0.0f;
+    *out_value = high;
+}
+
 } // namespace kraft
 
 #define KRAFT_RGBA(r, g, b, a) kraft::Vec4f(f32(r) / 255.0f, f32(g) / 255.0f, f32(b) / 255.0f, f32(a) / 255.0f)
