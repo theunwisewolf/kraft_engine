@@ -1,13 +1,6 @@
 #include "kraft_asset_database.h"
 
-#if USE_ASSIMP
-#include <assimp/cimport.h>
-#include <assimp/matrix4x4.h>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
-#else
 #include <ufbx/ufbx.h>
-#endif
 
 #include <containers/kraft_array.h>
 #include <containers/kraft_hashmap.h>
@@ -65,130 +58,6 @@ void AssetDatabase::Shutdown() {
     kraft::FreeBlock(AssetDatabaseMemory);
 }
 
-#if USE_ASSIMP
-void AssetDatabase::LoadAIMaterialTextures(const MeshAsset& base_mesh, MeshT& out, aiMaterial* material, int type, TextureMapType map_type) {
-    for (unsigned int i = 0; i < material->GetTextureCount((aiTextureType)type); i++) {
-        aiString TexturePath;
-        material->GetTexture((aiTextureType)type, i, &TexturePath);
-
-        Handle<Texture> LoadedTexture = TextureSystem::AcquireTexture(base_mesh.Directory + "/" + TexturePath.C_Str());
-        if (LoadedTexture.IsInvalid()) {
-            KERROR("[AssetDatabase::LoadMesh]: Failed to load texture %s", TexturePath.C_Str());
-            continue;
-        }
-
-        out.Textures.Push(LoadedTexture);
-    }
-}
-
-void AssetDatabase::ProcessAIMesh(MeshAsset& base_mesh, MeshT& out, aiMesh* mesh, const aiScene* scene) {
-    Array<Vertex3D> Vertices;
-    Array<u32> Indices;
-
-    for (u32 i = 0; i < mesh->mNumVertices; i++) {
-        Vertex3D Vertex = {};
-
-        Vertex.Position.x = mesh->mVertices[i].x;
-        Vertex.Position.y = mesh->mVertices[i].y;
-        Vertex.Position.z = mesh->mVertices[i].z;
-
-        if (mesh->HasNormals()) {
-            Vertex.Normal.x = mesh->mNormals[i].x;
-            Vertex.Normal.y = mesh->mNormals[i].y;
-            Vertex.Normal.z = mesh->mNormals[i].z;
-        }
-
-        // texture coordinates
-        if (mesh->mTextureCoords[0]) {
-            // a vertex can contain up to 8 different texture coordinates. We thus make the assumption that we won't
-            // use models where a vertex can have multiple texture coordinates so we always take the first set (0).
-            Vertex.UV.x = mesh->mTextureCoords[0][i].x;
-            Vertex.UV.y = mesh->mTextureCoords[0][i].y;
-
-            if (mesh->HasTangentsAndBitangents()) {
-                Vertex.Tangent.x = mesh->mTangents[i].x;
-                Vertex.Tangent.y = mesh->mTangents[i].y;
-                Vertex.Tangent.z = mesh->mTangents[i].z;
-                Vec3f B = {mesh->mBitangents[i].x, mesh->mBitangents[i].y, mesh->mBitangents[i].z};
-                Vec3f computed_B = Cross(Vertex.Normal, Vec3f{Vertex.Tangent.x, Vertex.Tangent.y, Vertex.Tangent.z});
-                Vertex.Tangent.w = Dot(computed_B, B) < 0.0f ? -1.0f : 1.0f;
-            } else {
-                Vertex.Tangent = Vec4f{1.0f, 0.0f, 0.0f, 1.0f};
-            }
-        } else {
-            Vertex.UV = kraft::Vec2fZero;
-        }
-
-        Vertices.Push(Vertex);
-    }
-
-    // now wak through each of the mesh's faces (a face is a mesh its triangle) and retrieve the corresponding vertex indices.
-    for (unsigned int i = 0; i < mesh->mNumFaces; i++) {
-        aiFace Face = mesh->mFaces[i];
-        for (unsigned int j = 0; j < Face.mNumIndices; j++)
-            Indices.Push(Face.mIndices[j]);
-    }
-
-    aiMaterial* Material = scene->mMaterials[mesh->mMaterialIndex];
-
-    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_DIFFUSE, TEXTURE_MAP_TYPE_DIFFUSE);
-    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_SPECULAR, TEXTURE_MAP_TYPE_SPECULAR);
-    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_NORMALS, TEXTURE_MAP_TYPE_NORMAL);
-    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_HEIGHT, TEXTURE_MAP_TYPE_HEIGHT);
-
-    kraft::GeometryData Geometry = {};
-    Geometry.IndexCount = (u32)Indices.Size();
-    Geometry.IndexSize = sizeof(u32);
-    Geometry.Indices = Indices.Data();
-    Geometry.VertexCount = (u32)Vertices.Size();
-    Geometry.VertexSize = sizeof(Vertex3D);
-    Geometry.Vertices = Vertices.Data();
-
-    out.Geometry = kraft::GeometrySystem::AcquireGeometryWithData(Geometry);
-}
-
-void AssetDatabase::ProcessAINode(MeshAsset& base_mesh, aiNode* node, const aiScene* scene, const Mat4f& parent_transform) {
-    Mat4f LocalTransform;
-    LocalTransform[0][0] = node->mTransformation.a1;
-    LocalTransform[0][1] = node->mTransformation.b1;
-    LocalTransform[0][2] = node->mTransformation.c1;
-    LocalTransform[0][3] = node->mTransformation.d1;
-
-    LocalTransform[1][0] = node->mTransformation.a2;
-    LocalTransform[1][1] = node->mTransformation.b2;
-    LocalTransform[1][2] = node->mTransformation.c2;
-    LocalTransform[1][3] = node->mTransformation.d2;
-
-    LocalTransform[2][0] = node->mTransformation.a3;
-    LocalTransform[2][1] = node->mTransformation.b3;
-    LocalTransform[2][2] = node->mTransformation.c3;
-    LocalTransform[2][3] = node->mTransformation.d3;
-
-    LocalTransform[3][0] = node->mTransformation.a4;
-    LocalTransform[3][1] = node->mTransformation.b4;
-    LocalTransform[3][2] = node->mTransformation.c4;
-    LocalTransform[3][3] = node->mTransformation.d4;
-
-    Mat4f Transform = parent_transform * LocalTransform;
-
-    for (unsigned int i = 0; i < node->mNumMeshes; i++) {
-        aiMesh* Mesh = scene->mMeshes[node->mMeshes[i]];
-        base_mesh.SubMeshes.Push(MeshT());
-        MeshT& SubMesh = base_mesh.SubMeshes[base_mesh.SubMeshes.Length - 1];
-
-        ProcessAIMesh(base_mesh, SubMesh, Mesh, scene);
-        SubMesh.Transform = Transform;
-    }
-
-    // then do the same for each of its children
-    for (unsigned int i = 0; i < node->mNumChildren; i++) {
-        ProcessAINode(base_mesh, node->mChildren[i], scene, Transform);
-    }
-}
-#else
-
-#endif
-
 static MeshAsset* LoadGLTFMesh(ArenaAllocator* arena, String8 path, MeshAsset* out_mesh);
 MeshAsset* AssetDatabase::LoadMesh(ArenaAllocator* arena, String8 path) {
     // auto It = AssetDatabaseStatePtr->AssetsIndexMap.find(path);
@@ -212,27 +81,6 @@ MeshAsset* AssetDatabase::LoadMesh(ArenaAllocator* arena, String8 path) {
         return &AssetDatabaseStatePtr->Meshes[AssetDatabaseStatePtr->MeshCount++];
     }
 
-#if USE_ASSIMP
-    const struct aiScene* Scene =
-        // aiImportFile(*Path, aiProcess_CalcTangentSpace | aiProcess_Triangulate | aiProcess_JoinIdenticalVertices | aiProcess_SortByPType);
-        aiImportFile(*Path, aiProcess_Triangulate | aiProcess_JoinIdenticalVertices);
-
-    // If the import failed, report it
-    if (nullptr == Scene || Scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE || !Scene->mRootNode) {
-        KERROR("[AssetDatabase::LoadMesh]: Failed to import asset. Error: %s", aiGetErrorString());
-        return nullptr;
-    }
-
-    // The scene may contain more meshes, but we want to return the first one
-    MeshAsset& Mesh = this->Meshes[this->MeshCount];
-    Mesh.Directory = fs::Dirname(Path);
-    Mesh.Filename = fs::Basename(Path);
-    Mesh.SubMeshes.Reserve(Scene->mNumMeshes);
-
-    this->ProcessAINode(Mesh, Scene->mRootNode, Scene, kraft::Mat4f(Identity));
-
-    aiReleaseImport(Scene);
-#else
     ufbx_load_opts Options = {0};
     Options.target_axes = ufbx_axes_right_handed_y_up;
     // Options.target_unit_meters = 1.0f;
@@ -425,7 +273,6 @@ MeshAsset* AssetDatabase::LoadMesh(ArenaAllocator* arena, String8 path) {
     }
 
     ufbx_free_scene(scene);
-#endif
 
     return &AssetDatabaseStatePtr->Meshes[AssetDatabaseStatePtr->MeshCount++];
 }
