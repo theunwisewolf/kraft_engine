@@ -44,7 +44,9 @@ static bool WindowResizeListener(EventType type, void* sender, void* listener, E
             Engine::suspended = false;
         }
 
-        g_Renderer->OnResize(Width, Height);
+        if (g_Renderer) {
+            g_Renderer->OnResize(Width, Height);
+        }
     }
 
     return false;

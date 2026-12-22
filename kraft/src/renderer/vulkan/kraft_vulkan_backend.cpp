@@ -24,7 +24,14 @@
 #define KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED 16
 
 #ifdef KRAFT_RENDERER_DEBUG
-#define KRAFT_RENDERER_SET_OBJECT_NAME(object, type, name) kraft::r::VulkanRendererBackend::Context()->SetObjectName((u64)object, type, name)
+// Names a Vulkan object for graphics debuggers; does nothing when the instance has no debug utils
+#define KRAFT_RENDERER_SET_OBJECT_NAME(object, type, name)                                                                                                                                             \
+    do {                                                                                                                                                                                               \
+        kraft::r::VulkanContext* naming_context = kraft::r::VulkanRendererBackend::Context();                                                                                                          \
+        if (naming_context->SetObjectName) {                                                                                                                                                           \
+            naming_context->SetObjectName((u64)(object), type, name);                                                                                                                                  \
+        }                                                                                                                                                                                              \
+    } while (0)
 #else
 #define KRAFT_RENDERER_SET_OBJECT_NAME(object, type, name)
 #endif
@@ -983,10 +990,12 @@ bool VulkanSelectPhysicalDevice(ArenaAllocator* arena, VulkanContext* context, V
         return false;
     }
 
-    VkPhysicalDevice* physical_devices = ArenaPushArray(arena, VkPhysicalDevice, device_count);
+    // The device lists are only needed here; `arena` keeps the chosen device's surface formats and present modes
+    TempArena scratch = ScratchBegin(&arena, 1);
+    VkPhysicalDevice* physical_devices = ArenaPushArray(scratch.arena, VkPhysicalDevice, device_count);
     KRAFT_VK_CHECK(vkEnumeratePhysicalDevices(context->instance, &device_count, physical_devices));
 
-    VulkanPhysicalDevice* suitable_physical_devices = ArenaPushArray(arena, VulkanPhysicalDevice, device_count);
+    VulkanPhysicalDevice* suitable_physical_devices = ArenaPushArray(scratch.arena, VulkanPhysicalDevice, device_count);
 
     int suitable_physical_devices_count = 0;
     for (u32 i = 0; i < device_count; ++i) {
@@ -1054,6 +1063,7 @@ bool VulkanSelectPhysicalDevice(ArenaAllocator* arena, VulkanContext* context, V
 
     if (suitable_physical_devices_count == 0) {
         KERROR("[VulkanSelectPhysicalDevice]: Failed to find a suitable physical device!");
+        ScratchEnd(scratch);
         return false;
     }
 
@@ -1101,8 +1111,7 @@ bool VulkanSelectPhysicalDevice(ArenaAllocator* arena, VulkanContext* context, V
     if (out)
         *out = context->physical_device;
 
-    ArenaPop(arena, sizeof(VkPhysicalDevice) * device_count);
-    ArenaPop(arena, sizeof(VulkanPhysicalDevice) * device_count);
+    ScratchEnd(scratch);
 
     return true;
 }
@@ -1894,8 +1903,75 @@ struct VulkanRendererBackendState
     u32             buffers_to_submit_num = 0;
 } g_backend_state;
 
+// Whether the Vulkan loader offers the instance extension `name`
+static bool InstanceHasExtension(const char* name) {
+    u32 count = 0;
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, nullptr);
+
+    TempArena              scratch = ScratchBegin(nullptr, 0);
+    VkExtensionProperties* properties = ArenaPushArray(scratch.arena, VkExtensionProperties, count);
+    vkEnumerateInstanceExtensionProperties(nullptr, &count, properties);
+
+    bool found = false;
+    for (u32 i = 0; i < count && !found; i++) {
+        found = strcmp(properties[i].extensionName, name) == 0;
+    }
+
+    ScratchEnd(scratch);
+    return found;
+}
+
+// Whether the instance layer `name` is installed
+static bool InstanceHasLayer(const char* name) {
+    u32 count = 0;
+    vkEnumerateInstanceLayerProperties(&count, nullptr);
+
+    TempArena          scratch = ScratchBegin(nullptr, 0);
+    VkLayerProperties* properties = ArenaPushArray(scratch.arena, VkLayerProperties, count);
+    vkEnumerateInstanceLayerProperties(&count, properties);
+
+    bool found = false;
+    for (u32 i = 0; i < count && !found; i++) {
+        found = strcmp(properties[i].layerName, name) == 0;
+    }
+
+    ScratchEnd(scratch);
+    return found;
+}
+
+// Destroys the debug messenger, the surface and the instance, whichever exist
+// Call it after the logical device is gone; Init also calls it when it gives up before making one
+static void DestroyInstance() {
+#ifdef KRAFT_RENDERER_DEBUG
+    if (g_context.debug_messenger) {
+        PFN_vkDestroyDebugUtilsMessengerEXT destroy_messenger = (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_context.instance, "vkDestroyDebugUtilsMessengerEXT");
+        if (destroy_messenger) {
+            destroy_messenger(g_context.instance, g_context.debug_messenger, g_context.allocation_callbacks);
+        }
+
+        g_context.debug_messenger = 0;
+    }
+#endif
+
+    if (g_context.surface) {
+        vkDestroySurfaceKHR(g_context.instance, g_context.surface, g_context.allocation_callbacks);
+        g_context.surface = 0;
+    }
+
+    if (g_context.instance) {
+        vkDestroyInstance(g_context.instance, g_context.allocation_callbacks);
+        g_context.instance = 0;
+    }
+}
+
 bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* renderer_options) {
-    KRAFT_VK_CHECK(volkInitialize());
+    // volk loads the Vulkan loader, which a machine without a Vulkan driver doesn't have
+    VkResult result = volkInitialize();
+    if (result != VK_SUCCESS) {
+        KERROR("[VulkanRendererBackend::Init]: Vulkan isn't installed (volkInitialize returned %d)", result);
+        return false;
+    }
+
     g_context = VulkanContext{
         .options = renderer_options,
     };
@@ -1918,71 +1994,58 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     instance_create_info.flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR;
 
     // Instance level extensions
-    const char* instance_extensions[] = {
-        VK_KHR_SURFACE_EXTENSION_NAME,
-        VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME,
-        VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME,
+    const char* instance_extensions[8];
+    u32         instance_extension_count = 0;
+    instance_extensions[instance_extension_count++] = VK_KHR_SURFACE_EXTENSION_NAME;
+    instance_extensions[instance_extension_count++] = VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME;
+    instance_extensions[instance_extension_count++] = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
 #if defined(KRAFT_PLATFORM_WINDOWS)
-        "VK_KHR_win32_surface",
+    instance_extensions[instance_extension_count++] = "VK_KHR_win32_surface";
 #elif defined(KRAFT_PLATFORM_MACOS)
-        "VK_EXT_metal_surface",
+    instance_extensions[instance_extension_count++] = "VK_EXT_metal_surface";
 #elif defined(KRAFT_PLATFORM_LINUX)
-        "VK_KHR_xcb_surface",
+    instance_extensions[instance_extension_count++] = "VK_KHR_xcb_surface";
 #endif
-#ifdef KRAFT_RENDERER_DEBUG
-        VK_EXT_DEBUG_UTILS_EXTENSION_NAME,
-#endif
-    };
 
-    KINFO("[VulkanRendererBackend::Init]: Loading the following debug extensions:");
-    for (int i = 0; i < KRAFT_C_ARRAY_SIZE(instance_extensions); ++i) {
+    const char* instance_layers[1];
+    u32         instance_layer_count = 0;
+
+#ifdef KRAFT_RENDERER_DEBUG
+    // The validation layer comes with the Vulkan SDK; without it the renderer still starts, unvalidated
+    if (InstanceHasLayer("VK_LAYER_KHRONOS_validation")) {
+        instance_layers[instance_layer_count++] = "VK_LAYER_KHRONOS_validation";
+    } else {
+        KWARN("[VulkanRendererBackend::Init]: VK_LAYER_KHRONOS_validation isn't installed, so Vulkan calls won't be validated");
+    }
+
+    // Debug utils deliver validation messages and name objects for graphics debuggers
+    bool has_debug_utils = InstanceHasExtension(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+    if (has_debug_utils) {
+        instance_extensions[instance_extension_count++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    }
+#endif
+
+    KINFO("[VulkanRendererBackend::Init]: Instance extensions:");
+    for (u32 i = 0; i < instance_extension_count; ++i) {
         KINFO("[VulkanRendererBackend::Init]: %s", instance_extensions[i]);
     }
 
-    instance_create_info.enabledExtensionCount = KRAFT_C_ARRAY_SIZE(instance_extensions);
+    instance_create_info.enabledExtensionCount = instance_extension_count;
     instance_create_info.ppEnabledExtensionNames = instance_extensions;
-
-    // Layers
-    const char* instance_layers[] = {
-#ifdef KRAFT_RENDERER_DEBUG
-        // Vulkan validation layer
-        "VK_LAYER_KHRONOS_validation",
-#endif
-    };
-
-    // Make sure all the required layers are available
-    u32 available_layers_count = 0;
-    KRAFT_VK_CHECK(vkEnumerateInstanceLayerProperties(&available_layers_count, 0));
-
-    auto available_layer_properties = ArenaPushArray(arena, VkLayerProperties, available_layers_count);
-    KRAFT_VK_CHECK(vkEnumerateInstanceLayerProperties(&available_layers_count, available_layer_properties));
-
-    for (i32 i = 0; i < KRAFT_C_ARRAY_SIZE(instance_layers); ++i) {
-        bool found = false;
-        for (u32 j = 0; j < available_layers_count; ++j) {
-            if (strcmp(available_layer_properties[j].layerName, instance_layers[i]) == 0) {
-                found = true;
-                break;
-            }
-        }
-
-        if (!found) {
-            KERROR("[VulkanRendererBackend::Init]: %s layer not found", instance_layers[i]);
-            return false;
-        }
-    }
-
-    instance_create_info.enabledLayerCount = (u32)KRAFT_C_ARRAY_SIZE(instance_layers);
+    instance_create_info.enabledLayerCount = instance_layer_count;
     instance_create_info.ppEnabledLayerNames = instance_layers;
 
-    KRAFT_VK_CHECK(vkCreateInstance(&instance_create_info, g_context.allocation_callbacks, &g_context.instance));
-
-    ArenaPop(arena, sizeof(VkLayerProperties) * available_layers_count);
+    result = vkCreateInstance(&instance_create_info, g_context.allocation_callbacks, &g_context.instance);
+    if (result != VK_SUCCESS) {
+        KERROR("[VulkanRendererBackend::Init]: vkCreateInstance failed with %d", result);
+        g_context = {};
+        return false;
+    }
 
     volkLoadInstance(g_context.instance);
 
 #ifdef KRAFT_RENDERER_DEBUG
-    {
+    if (has_debug_utils) {
         // Setup vulkan debug callback messenger
         u32 log_level = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT;
 
@@ -1992,14 +2055,17 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
         debug_utils_messenger_create_info.pfnUserCallback = DebugUtilsMessenger;
         debug_utils_messenger_create_info.pUserData = 0;
 
-        PFN_vkCreateDebugUtilsMessengerEXT func = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_context.instance, "vkCreateDebugUtilsMessengerEXT");
-        KRAFT_ASSERT_MESSAGE(func, "Failed to get function address for vkCreateDebugUtilsMessengerEXT");
+        PFN_vkCreateDebugUtilsMessengerEXT create_messenger = (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_context.instance, "vkCreateDebugUtilsMessengerEXT");
+        result =
+            create_messenger ? create_messenger(g_context.instance, &debug_utils_messenger_create_info, g_context.allocation_callbacks, &g_context.debug_messenger) : VK_ERROR_EXTENSION_NOT_PRESENT;
+        if (result != VK_SUCCESS) {
+            KWARN("Couldn't create the debug messenger (%d), so validation messages won't be logged", result);
+            g_context.debug_messenger = 0;
+        }
 
-        KRAFT_VK_CHECK(func(g_context.instance, &debug_utils_messenger_create_info, g_context.allocation_callbacks, &g_context.debug_messenger));
+        g_vk_set_debug_utils_object_name = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(g_context.instance, "vkSetDebugUtilsObjectNameEXT");
+        g_context.SetObjectName = SetObjectName;
     }
-
-    g_vk_set_debug_utils_object_name = (PFN_vkSetDebugUtilsObjectNameEXT)vkGetInstanceProcAddr(g_context.instance, "vkSetDebugUtilsObjectNameEXT");
-    g_context.SetObjectName = SetObjectName;
 #endif
 
     // TODO: These requirements should come from a config or something
@@ -2011,18 +2077,30 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     requirements.depth_buffer = true;
     requirements.device_extensions_count = 2;
     // We add + 1 for VK_KHR_portability_subset
-    u64 max_device_extensions_count = 3;
-    requirements.device_extensions = ArenaPushArray(arena, const char*, max_device_extensions_count);
+    const char* device_extensions[3];
+    requirements.device_extensions = device_extensions;
 
     requirements.device_extensions[0] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     requirements.device_extensions[1] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
 
     GLFWwindow* window = Platform::GetWindow()->PlatformWindowHandle;
-    KRAFT_VK_CHECK(glfwCreateWindowSurface(g_context.instance, window, g_context.allocation_callbacks, &g_context.surface));
+    result = glfwCreateWindowSurface(g_context.instance, window, g_context.allocation_callbacks, &g_context.surface);
+    if (result != VK_SUCCESS) {
+        KERROR("Couldn't create a surface for the window (%d)", result);
+        DestroyInstance();
+        g_context = {};
+        return false;
+    }
 
-    KSUCCESS("[VulkanRendererBackend::Init]: Successfully created VkSurface");
+    KSUCCESS("Successfully created VkSurface");
 
-    VulkanSelectPhysicalDevice(arena, &g_context, &requirements);
+    // Logs why when no GPU can draw to the window
+    if (!VulkanSelectPhysicalDevice(arena, &g_context, &requirements)) {
+        DestroyInstance();
+        g_context = {};
+        return false;
+    }
+
     VulkanCreateLogicalDevice(arena, &g_context, &requirements);
 
     g_context.graphics_command_pool = g_resource_manager->CreateCommandPool({
@@ -2032,8 +2110,14 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     });
 
     KDEBUG("[VulkanRendererBackend::Init]: Graphics command pool created");
-    ArenaPop(arena, sizeof(const char*) * max_device_extensions_count);
 
+    //
+    // Create all rendering resources
+    //
+
+    VulkanCreateSwapchain(&g_context, g_context.framebuffer_width, g_context.framebuffer_height, g_context.options->VSync);
+
+    // After the swapchain exists, since its image format is chosen when it's created
     PhysicalDeviceFormatSpecs format_specs;
     {
         switch (g_context.physical_device.depth_buffer_format) {
@@ -2055,12 +2139,6 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     }
 
     g_resource_manager->SetPhysicalDeviceFormatSpecs(format_specs);
-
-    //
-    // Create all rendering resources
-    //
-
-    VulkanCreateSwapchain(&g_context, g_context.framebuffer_width, g_context.framebuffer_height, g_context.options->VSync);
 
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
     VulkanCreateRenderPass(
@@ -2258,11 +2336,7 @@ bool VulkanRendererBackend::Shutdown() {
 
     VulkanDestroySwapchain(&g_context);
     VulkanDestroyLogicalDevice(&g_context);
-
-    if (g_context.surface) {
-        vkDestroySurfaceKHR(g_context.instance, g_context.surface, g_context.allocation_callbacks);
-        g_context.surface = 0;
-    }
+    DestroyInstance();
 
     // g_resource_manager->Destroy();
 

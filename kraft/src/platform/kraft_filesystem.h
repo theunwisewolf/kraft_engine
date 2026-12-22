@@ -68,7 +68,7 @@ KRAFT_API String8 CleanPath(ArenaAllocator* arena, String8 path);
 // Returns the directory without the filename
 KRAFT_API String8 Dirname(ArenaAllocator* arena, String8 path);
 
-// Returns the filename without the directory
+// Returns the filename without the directory, null-terminated
 KRAFT_API String8 Basename(ArenaAllocator* arena, String8 path);
 
 KRAFT_API String8 PathJoin(ArenaAllocator* arena, String8 path1, String8 path2);

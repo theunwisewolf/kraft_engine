@@ -938,6 +938,18 @@ render_surface_end:
     KRAFT_TIMING_STATS_ACCUM2(surface_end_timer, frame_stats.total_ms, surface_stats.end_total_ms);
 }
 
+// Undoes CreateRendererFrontend when the backend can't start, so it can be called again
+static void DiscardRendererFrontend() {
+    DestroyVulkanResourceManager(ResourceManager);
+    ResourceManager = nullptr;
+
+    DestroyArena(renderer_data_internal.arena);
+    renderer_data_internal = {};
+
+    g_Renderer = nullptr;
+    g_Device = nullptr;
+}
+
 RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
     KASSERT(g_Renderer == nullptr);
 
@@ -981,11 +993,13 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
         renderer_data_internal.backend->CmdSetCustomBuffer = VulkanRendererBackend::CmdSetCustomBuffer;
         renderer_data_internal.backend->BindBindGroup = VulkanRendererBackend::BindBindGroup;
     } else if (g_Renderer->Settings->Backend == RendererBackendType::RENDERER_BACKEND_TYPE_OPENGL) {
+        DiscardRendererFrontend();
         return nullptr;
     }
 
     if (!renderer_data_internal.backend->Init(renderer_data_internal.arena, g_Renderer->Settings)) {
         KERROR("[RendererFrontend::Init]: Failed to initialize renderer backend!");
+        DiscardRendererFrontend();
         return nullptr;
     }
 

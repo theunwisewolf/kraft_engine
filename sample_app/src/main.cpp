@@ -21,22 +21,24 @@ using namespace kraft;
 #include "imgui/imgui_renderer.h"
 #include "imgui/imgui_renderer.cpp"
 
-struct ApplicationState {
-    f64 last_time;
-    f64 time_since_last_frame;
+struct ApplicationState
+{
+    f64           last_time;
+    f64           time_since_last_frame;
     RendererImGui imgui_renderer;
-    u32 frame_count;
+    u32           frame_count;
 } app_state;
 
-struct GameState {
+struct GameState
+{
     ArenaAllocator* arena;
-    Mat4f projection_matrix;
+    Mat4f           projection_matrix;
 };
 
 static void DrawUI(GameState* game_state) {}
 
 static bool OnWindowResize(EventType type, void* sender, void* listener, EventData event_data) {
-    GameState* game_state = (GameState*)listener;
+    GameState*      game_state = (GameState*)listener;
     EventDataResize data = *(EventDataResize*)(&event_data);
     game_state->projection_matrix = OrthographicMatrix(-(float)data.width * 0.5f, (float)data.width * 0.5f, -(float)data.height * 0.5f, (float)data.height * 0.5f, -1.0f, 1.0f);
     game_state->projection_matrix = PerspectiveMatrix(DegToRadians(45.0f), (float)data.width / (float)data.height, 0.1f, 1000.f);
@@ -59,11 +61,11 @@ int main(int argc, char** argv) {
     // Directional "sun" light
     static Vec3f sun_direction = Vec3f{-0.43f, -0.86f, -0.26f}; // roughly normalized (-0.5, -1.0, -0.3)
     static Vec3f sun_color = Vec3f{1.0f, 0.95f, 0.8f};
-    static f32 sun_intensity = 1.0f;
-    static f32 sun_ortho_size = 20.0f;
-    static f32 sun_near = 0.1f;
-    static f32 sun_far = 50.0f;
-    static f32 sun_distance = 20.0f;
+    static f32   sun_intensity = 1.0f;
+    static f32   sun_ortho_size = 20.0f;
+    static f32   sun_near = 0.1f;
+    static f32   sun_far = 50.0f;
+    static f32   sun_distance = 20.0f;
 
     ThreadContext* thread_context = CreateThreadContext();
     SetCurrentThreadContext(thread_context);
@@ -77,7 +79,7 @@ int main(int argc, char** argv) {
     GameState* game_state = ArenaPush(arena, GameState);
     game_state->arena = arena;
 
-    bool imgui_demo_window_open = true;
+    bool         imgui_demo_window_open = true;
     EngineConfig config = {
         .argc = argc,
         .argv = argv,
@@ -89,12 +91,22 @@ int main(int argc, char** argv) {
     EventSystem::Listen(EVENT_TYPE_WINDOW_RESIZE, game_state, OnWindowResize);
     EventSystem::Listen(EVENT_TYPE_KEY_UP, game_state, OnKeyPress);
 
-    auto window = CreateWindow({.Title = "SampleApp", .Width = 1280, .Height = 768, .StartMaximized = true});
-    CreateRenderer({
-        .Backend = RENDERER_BACKEND_TYPE_VULKAN,
-        .MaterialBufferSize = 64,
+    auto window = CreateWindow({
+        .Title = "SampleApp",
+        .Width = 1280,
+        .Height = 768,
+        .StartMaximized = true,
+    });
+
+    auto renderer = CreateRenderer({
+        .Backend = RENDERER_BACKEND_TYPE_VULKAN, .MaterialBufferSize = 64,
         // .MSAASamples = 8,
     });
+
+    if (!renderer) {
+        DestroyEngine();
+        return 1;
+    }
 
     // Enable shader hot-reloading
     ShaderSystem::EnableHotReload(arena, S("../../tools/shader_compiler/bin/Debug/KraftShaderCompiler.exe"), S("res/shaders"));
@@ -110,7 +122,7 @@ int main(int argc, char** argv) {
     auto mesh = AssetDatabase::LoadMesh(arena, S("res/meshes/Box.gltf"));
     KASSERT(mesh);
 
-    auto plane = g_Renderer->CreatePlaneGeometry(10.0f);
+    auto  plane = g_Renderer->CreatePlaneGeometry(10.0f);
     Mat4f plane_model = TranslationMatrix(Vec3f{0.0f, -1.0f, 0.0f}) * ScaleMatrix(Vec3f{20.0f, 1.0f, 20.0f});
 
     // game_state->projection_matrix = OrthographicMatrix(-(float)window->Width * 0.5f, (float)window->Width * 0.5f, -(float)window->Height * 0.5f, (float)window->Height * 0.5f, -1.0f, 1.0f);
@@ -206,7 +218,7 @@ int main(int argc, char** argv) {
             // Main swapchain pass
             g_Renderer->BeginMainRenderpass();
 
-            r::RenderSurface* main_surface = g_Renderer->GetMainSurface();
+            r::RenderSurface*   main_surface = g_Renderer->GetMainSurface();
             r::GlobalShaderData main_data = {};
             main_data.ViewProjection = camera->GetViewMatrix() * camera->ProjectionMatrix;
             main_data.LightViewProjection = light_vp;

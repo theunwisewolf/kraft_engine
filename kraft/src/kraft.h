@@ -30,6 +30,8 @@ namespace r {
 struct RendererFrontend;
 }
 
+// Creates the renderer and the systems that draw with it: textures, materials, geometry and shaders
+// Returns null when the graphics API can't start, such as on a machine without a Vulkan driver
 r::RendererFrontend* CreateRenderer(const RendererOptions& Opts);
 void                 DestroyRenderer(r::RendererFrontend* Instance);
 

@@ -42,13 +42,11 @@
 
 namespace kraft {
 
-bool CreateEngine(const EngineConfig* config)
-{
+bool CreateEngine(const EngineConfig* config) {
     return Engine::Init(config);
 }
 
-void DestroyEngine()
-{
+void DestroyEngine() {
     kraft::Engine::Destroy();
 }
 
@@ -62,42 +60,44 @@ void DestroyEngine()
 
 namespace kraft {
 
-Window* CreateWindow(const WindowOptions& Opts)
-{
-    return Platform::CreatePlatformWindow(&Opts);
+Window* CreateWindow(const WindowOptions& options) {
+    return Platform::CreatePlatformWindow(&options);
 }
 
-kraft::Window* CreateWindow(String Title, u32 Width, u32 Height)
-{
-    return CreateWindow({ .Title = Title, .Width = Width, .Height = Height });
+Window* CreateWindow(String title, u32 width, u32 height) {
+    return CreateWindow({
+        .Title = title,
+        .Width = width,
+        .Height = height,
+    });
 }
 
-void DestroyWindow(Window* Window)
-{}
+void DestroyWindow(Window* window) {}
 
-r::RendererFrontend* CreateRenderer(const RendererOptions& Opts)
-{
-    auto RendererInstance = r::CreateRendererFrontend(&Opts);
-    KASSERT(RendererInstance);
+r::RendererFrontend* CreateRenderer(const RendererOptions& options) {
+    auto RendererInstance = r::CreateRendererFrontend(&options);
+    if (!RendererInstance) {
+        KERROR("Failed to initialize renderer frontend");
+        return nullptr;
+    }
 
     AssetDatabase::Init();
-    TextureSystem::Init(Opts.TextureCacheSize);
-    MaterialSystem::Init(Opts);
-    GeometrySystem::Init({ .MaxGeometriesCount = 256 });
+    TextureSystem::Init(options.TextureCacheSize);
+    MaterialSystem::Init(options);
+    GeometrySystem::Init({.MaxGeometriesCount = 256});
     ShaderSystem::Init(256);
 
     return RendererInstance;
 }
 
-void DestroyRenderer(r::RendererFrontend* Instance)
-{
+void DestroyRenderer(r::RendererFrontend* instance) {
     ShaderSystem::Shutdown();
     GeometrySystem::Shutdown();
     MaterialSystem::Shutdown();
     TextureSystem::Shutdown();
     AssetDatabase::Shutdown();
 
-    r::DestroyRendererFrontend(Instance);
+    r::DestroyRendererFrontend(instance);
 }
 } // namespace kraft
 

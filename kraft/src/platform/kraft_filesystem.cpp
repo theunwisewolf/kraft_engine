@@ -293,7 +293,8 @@ String8 Dirname(ArenaAllocator* arena, String8 path) {
 
 String8 Basename(ArenaAllocator* arena, String8 path) {
     String8 result = {};
-    result.ptr = ArenaPushArray(arena, u8, path.count);
+    // One byte more than the path, for the null terminator
+    result.ptr = ArenaPushArray(arena, u8, path.count + 1);
     i32 i = (i32)path.count - 1;
     for (; i >= 0; i--) {
         if (path.ptr[i] == '/' || path.ptr[i] == '\\') {
@@ -304,6 +305,7 @@ String8 Basename(ArenaAllocator* arena, String8 path) {
     // i is the index of the separator, or -1 when there is none, so the name starts at i + 1
     result.count = path.count - (u64)(i + 1);
     MemCpy(result.ptr, path.ptr + i + 1, result.count);
+    result.ptr[result.count] = 0;
     ArenaPop(arena, path.count - result.count);
 
     return result;

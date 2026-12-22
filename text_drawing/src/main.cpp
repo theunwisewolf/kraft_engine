@@ -20,64 +20,69 @@ using namespace kraft;
 #include "imgui/imgui_renderer.h"
 #include "imgui/imgui_renderer.cpp"
 
-struct AppFrameStats {
-    u64 frame_id;
+struct AppFrameStats
+{
+    u64  frame_id;
     bool rendered_frame;
     bool engine_suspended;
-    f64 total_ms;
-    f64 delta_time_ms;
-    f64 scratch_begin_ms;
-    f64 engine_tick_ms;
-    f64 engine_time_update_ms;
-    f64 engine_input_update_ms;
-    f64 engine_poll_events_ms;
-    f64 render_block_ms;
-    f64 renderer_prepare_frame_ms;
-    f64 renderer_begin_main_renderpass_ms;
-    f64 scene_build_ms;
-    f64 scene_surface_begin_ms;
-    f64 scene_non_slug_update_ms;
-    f64 scene_non_slug_submit_ms;
-    f64 scene_static_slug_total_ms;
-    f64 scene_static_slug_render_text_ms;
-    f64 scene_static_slug_submit_ms;
-    f64 scene_dynamic_slug_total_ms;
-    f64 scene_dynamic_slug_render_text_ms;
-    f64 scene_dynamic_slug_submit_ms;
-    f64 scene_surface_end_ms;
-    f64 imgui_total_ms;
-    f64 imgui_begin_frame_ms;
-    f64 imgui_build_ui_ms;
-    f64 imgui_end_frame_ms;
-    f64 renderer_end_main_renderpass_ms;
-    f64 imgui_platform_windows_ms;
-    f64 title_update_ms;
-    f64 scratch_end_ms;
+    f64  total_ms;
+    f64  delta_time_ms;
+    f64  scratch_begin_ms;
+    f64  engine_tick_ms;
+    f64  engine_time_update_ms;
+    f64  engine_input_update_ms;
+    f64  engine_poll_events_ms;
+    f64  render_block_ms;
+    f64  renderer_prepare_frame_ms;
+    f64  renderer_begin_main_renderpass_ms;
+    f64  scene_build_ms;
+    f64  scene_surface_begin_ms;
+    f64  scene_non_slug_update_ms;
+    f64  scene_non_slug_submit_ms;
+    f64  scene_static_slug_total_ms;
+    f64  scene_static_slug_render_text_ms;
+    f64  scene_static_slug_submit_ms;
+    f64  scene_dynamic_slug_total_ms;
+    f64  scene_dynamic_slug_render_text_ms;
+    f64  scene_dynamic_slug_submit_ms;
+    f64  scene_surface_end_ms;
+    f64  imgui_total_ms;
+    f64  imgui_begin_frame_ms;
+    f64  imgui_build_ui_ms;
+    f64  imgui_end_frame_ms;
+    f64  renderer_end_main_renderpass_ms;
+    f64  imgui_platform_windows_ms;
+    f64  title_update_ms;
+    f64  scratch_end_ms;
 };
 
-struct AppStats {
+struct AppStats
+{
     AppFrameStats current_frame;
     AppFrameStats last_completed_frame;
-    u64 frame_counter;
+    u64           frame_counter;
 };
 
-struct ApplicationState {
-    char title_buffer[1024];
-    f64 last_time;
-    f64 time_since_last_frame;
+struct ApplicationState
+{
+    char          title_buffer[1024];
+    f64           last_time;
+    f64           time_since_last_frame;
     RendererImGui imgui_renderer;
-    u32 frame_count;
-    AppStats stats;
+    u32           frame_count;
+    AppStats      stats;
 } app_state;
 
-struct UIParams {
+struct UIParams
+{
     u32 window_flags;
 };
 
-struct GameState {
+struct GameState
+{
     ArenaAllocator* arena;
-    UIParams ui_params;
-    Mat4f projection_matrix;
+    UIParams        ui_params;
+    Mat4f           projection_matrix;
 };
 
 const char* static_character_array[] = {
@@ -203,7 +208,7 @@ void DrawGameUI(GameState* state) {
 }
 
 static bool OnWindowResize(EventType type, void* sender, void* listener, EventData event_data) {
-    GameState* game_state = (GameState*)listener;
+    GameState*      game_state = (GameState*)listener;
     EventDataResize data = *(EventDataResize*)(&event_data);
     game_state->projection_matrix = OrthographicMatrix(-(float)data.width * 0.5f, (float)data.width * 0.5f, -(float)data.height * 0.5f, (float)data.height * 0.5f, -1.0f, 1.0f);
 
@@ -224,7 +229,8 @@ f32 lerp(f32 a, f32 b, f32 amount) {
     return a + (b - a) * amount;
 };
 
-struct Transform {
+struct Transform
+{
     Vec2f position;
     Vec2f scale;
 };
@@ -475,7 +481,7 @@ int main(int argc, char** argv) {
     GameState* game_state = ArenaPush(arena, GameState);
     game_state->arena = arena;
 
-    bool imgui_demo_window = true;
+    bool         imgui_demo_window = true;
     EngineConfig config = {
         .argc = argc,
         .argv = argv,
@@ -489,10 +495,15 @@ int main(int argc, char** argv) {
 
     // auto Window = CreateWindow("SampleApp", 1280, 768);
     auto window = CreateWindow({.Title = "TextDrawing", .Width = 1280, .Height = 768, .StartMaximized = true});
-    auto _ = CreateRenderer({
+    auto renderer = CreateRenderer({
         .Backend = RENDERER_BACKEND_TYPE_VULKAN,
         .MaterialBufferSize = 32,
     });
+
+    if (!renderer) {
+        DestroyEngine();
+        return 1;
+    }
 
     // Window->Maximize();
 
@@ -500,7 +511,7 @@ int main(int argc, char** argv) {
 
     // Load the font
     const int size = 32;
-    auto hack_regular = fs::ReadAllBytes(game_state->arena, String8Raw("res/fonts/Hack-Regular.ttf"));
+    auto      hack_regular = fs::ReadAllBytes(game_state->arena, String8Raw("res/fonts/Hack-Regular.ttf"));
     KASSERT(hack_regular.ptr);
 
     auto bangers = fs::ReadAllBytes(game_state->arena, String8Raw("res/fonts/Bangers-Regular.ttf"));
@@ -519,9 +530,9 @@ int main(int argc, char** argv) {
     auto slug_material = MaterialSystem::CreateMaterialFromFile(S("res/materials/slug_font.kmt"));
     KASSERT(slug_material);
 
-    auto bg_material = MaterialSystem::CreateMaterialFromFile(String8Raw("res/materials/simple_2d.kmt"));
-    auto bg_geometry = GeometrySystem::GetDefault2DGeometry();
-    Mat4f bg_transform = ScaleMatrix(Vec3f{2560.0f, 1080.0f, 1.f}) * TranslationMatrix(Vec3f{0.f, 0.f, 0.f});
+    auto          bg_material = MaterialSystem::CreateMaterialFromFile(String8Raw("res/materials/simple_2d.kmt"));
+    auto          bg_geometry = GeometrySystem::GetDefault2DGeometry();
+    Mat4f         bg_transform = ScaleMatrix(Vec3f{2560.0f, 1080.0f, 1.f}) * TranslationMatrix(Vec3f{0.f, 0.f, 0.f});
     r::Renderable background = {
         .ModelMatrix = bg_transform,
         .MaterialInstance = bg_material,
@@ -554,8 +565,8 @@ int main(int argc, char** argv) {
 
     auto bitmap_material = MaterialSystem::CreateMaterialFromFile(String8Raw("res/materials/simple_2d.kmt"));
     MaterialSystem::SetTexture(bitmap_material, String8Raw("DiffuseTexture"), font_atlas.bitmap);
-    auto geometry = GeometrySystem::GetDefault2DGeometry();
-    Mat4f transform = ScaleMatrix(Vec3f{font_atlas.width, font_atlas.height, 1.f}) * TranslationMatrix(Vec3f{1.f, 1.f, 0.f});
+    auto          geometry = GeometrySystem::GetDefault2DGeometry();
+    Mat4f         transform = ScaleMatrix(Vec3f{font_atlas.width, font_atlas.height, 1.f}) * TranslationMatrix(Vec3f{1.f, 1.f, 0.f});
     r::Renderable font_bitmap;
     font_bitmap.EntityId = 1;
     font_bitmap.DrawData = geometry->DrawData;
@@ -620,11 +631,12 @@ int main(int argc, char** argv) {
         Vec2f(41.26289367675781f, 144.10255432128906f),    Vec2f(18.662063598632812f, 144.67457580566406f),
     };
 
-    struct PointsArray {
-        Vec2f* points;
-        u32 num_points;
+    struct PointsArray
+    {
+        Vec2f*       points;
+        u32          num_points;
         GeometryData geometry_data;
-        Geometry* geometry;
+        Geometry*    geometry;
     };
 
     PointsArray points1_array = {
@@ -637,23 +649,24 @@ int main(int argc, char** argv) {
         .num_points = KRAFT_C_ARRAY_SIZE(controller_icon_path),
     };
 
-    u32 max_points = math::Max(KRAFT_C_ARRAY_SIZE(play_icon_path), KRAFT_C_ARRAY_SIZE(controller_icon_path));
+    u32          max_points = math::Max(KRAFT_C_ARRAY_SIZE(play_icon_path), KRAFT_C_ARRAY_SIZE(controller_icon_path));
     r::Vertex2D* vertices = ArenaPushArray(arena, r::Vertex2D, 4 * max_points);
-    u32* indices = ArenaPushArray(arena, u32, 6 * max_points);
+    u32*         indices = ArenaPushArray(arena, u32, 6 * max_points);
 
     PointsArray* active_points_array = &points1_array;
-    Vec4f color = KRAFT_HEX(0xe74c3c);
+    Vec4f        color = KRAFT_HEX(0xe74c3c);
 
-    struct CharacterState {
+    struct CharacterState
+    {
         Vec2f current_position;
-        u32 current_point_index;
-        f32 progress;
+        u32   current_point_index;
+        f32   progress;
     } character_states[1024];
 
     for (u32 i = 0; i < max_points; i++) {
         char character = text.ptr[i % text.count];
 
-        u32 char_index = character - font_atlas.start_character;
+        u32          char_index = character - font_atlas.start_character;
         r::FontGlyph glyph = font_atlas.glyphs[char_index];
         // stbtt_packedchar   packed_char = packed_characters[char_index];
         // stbtt_aligned_quad aligned_quad = aligned_quads[char_index];
@@ -776,7 +789,7 @@ int main(int argc, char** argv) {
         KRAFT_HEX(0x95a5a6)
     );
 
-    Vec4f logo_color = KRAFT_HEX(0xf1c40f);
+    Vec4f     logo_color = KRAFT_HEX(0xf1c40f);
     Transform logo_transform = Transform{
         .position = {-100.0f, 0.0, 0.0f},
         .scale = {1.0f, 1.0f},
@@ -828,7 +841,7 @@ int main(int argc, char** argv) {
             KRAFT_TIMING_STATS_ACCUM(renderer_begin_main_renderpass_timer, app_frame_stats.renderer_begin_main_renderpass_ms);
 
             KRAFT_TIMING_STATS_BEGIN(scene_build_timer);
-            r::RenderSurface* main_surface = g_Renderer->GetMainSurface();
+            r::RenderSurface*   main_surface = g_Renderer->GetMainSurface();
             r::GlobalShaderData global_data = {};
             global_data.ViewProjection = mat4(Identity) * game_state->projection_matrix;
             global_data.CameraPosition.r = Time::elapsed_time;
@@ -863,7 +876,7 @@ int main(int argc, char** argv) {
             for (u32 i = 0; i < active_points_array->num_points; i++) {
                 char character = text.ptr[i % text.count];
 
-                u32 char_index = character - font_atlas.start_character;
+                u32          char_index = character - font_atlas.start_character;
                 r::FontGlyph glyph = font_atlas.glyphs[char_index];
                 // stbtt_packedchar packed_char = packed_characters[char_index];
 
@@ -879,8 +892,8 @@ int main(int argc, char** argv) {
                 u32 next_point_index = (character_states[i].current_point_index + 1) % active_points_array->num_points;
                 // Vec2f current_point = active_points_array->points[character_states[i].current_point_index];
                 Vec2f next_point = active_points_array->points[next_point_index];
-                f32 offset_x = lerp(character_states[i].current_position.x, next_point.x, character_states[i].progress);
-                f32 offset_y = lerp(character_states[i].current_position.y, next_point.y, character_states[i].progress);
+                f32   offset_x = lerp(character_states[i].current_position.x, next_point.x, character_states[i].progress);
+                f32   offset_y = lerp(character_states[i].current_position.y, next_point.y, character_states[i].progress);
 
                 vertices[4 * i + 0].Position = vec2{
                     offset_x + glyph.baseline_xoff_1,
@@ -939,9 +952,9 @@ int main(int argc, char** argv) {
             KRAFT_TIMING_STATS_ACCUM(scene_non_slug_submit_timer, app_frame_stats.scene_non_slug_submit_ms);
 
             // Slug text (vector-based rendering with custom bind group)
-            static i32 rows = 26;
-            static i32 cols = 80;
-            static f32 slug_font_size = 16.0f;
+            static i32  rows = 26;
+            static i32  cols = 80;
+            static f32  slug_font_size = 16.0f;
             static vec2 slug_position = {-window->Width / 2.0f, -window->Height / 2.0f};
 
             {
@@ -949,8 +962,8 @@ int main(int argc, char** argv) {
                 KRAFT_TIMING_STATS_BEGIN(scene_static_slug_total_timer);
                 for (i32 x = 0; x < rows; x++) {
                     for (i32 y = 0; y < cols; y++) {
-                        u32 x_padding = x * 100.0f;
-                        u32 y_padding = y * (slug_font_size + 4.0f);
+                        u32  x_padding = x * 100.0f;
+                        u32  y_padding = y * (slug_font_size + 4.0f);
                         auto transform = TranslationMatrix(Vec3f{slug_position.x + x_padding, slug_position.y + y_padding, 0.0f});
                         KRAFT_TIMING_STATS_BEGIN(slug_render_text_timer);
                         auto slug_text = r::SlugRenderText(slug_material, &noto_sans_font, GetStaticRandomText(scratch.arena, 11, seed + x + y), transform, KRAFT_HEX(0x2ecc71), slug_font_size);
@@ -968,9 +981,9 @@ int main(int argc, char** argv) {
 
                 // Dynamic slug text - changes every frame
                 KRAFT_TIMING_STATS_BEGIN(scene_dynamic_slug_total_timer);
-                int frame_val = (int)(Time::elapsed_time * 2.0f);
+                int         frame_val = (int)(Time::elapsed_time * 2.0f);
                 const char* phrases[] = {"Frame ", "Time: ", "Slug! ", "BDA!! ", "Hello ", "Kraft "};
-                int phrase_idx = frame_val % KRAFT_C_ARRAY_SIZE(phrases);
+                int         phrase_idx = frame_val % KRAFT_C_ARRAY_SIZE(phrases);
 
                 // Format a string with the frame counter
                 String8 dynamic_str = StringFormat(scratch.arena, "%s%d", phrases[phrase_idx], (int)(Time::elapsed_time * 10.0f));
@@ -985,7 +998,7 @@ int main(int argc, char** argv) {
                 }
 
                 // Second dynamic text - bouncing with sin wave
-                f32 bounce_y = Sin(Time::elapsed_time * 3.0f) * 50.0f;
+                f32     bounce_y = Sin(Time::elapsed_time * 3.0f) * 50.0f;
                 String8 dynamic_str2 = StringFormat(scratch.arena, "FPS: %d", app_state.frame_count);
 
                 KRAFT_TIMING_STATS_BEGIN(scene_dynamic_slug_render_text_timer2);
