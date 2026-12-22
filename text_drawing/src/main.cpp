@@ -765,36 +765,13 @@ int main(int argc, char** argv) {
     // f32 wave_speed = 8.0f;
     f32 animation_speed = 1.0f;
 
-    auto play_button_text = r::RenderText(
-        selected_text_material,
-        &font_atlas,
-        S("Play"),
-        TranslationMatrix(Vec3f{
-            -165.0f,
-            -300.0f,
-            0.0f,
-        }),
-        KRAFT_HEX(0xecf0f1)
-    );
-
-    auto settings_button_text = r::RenderText(
-        unselected_text_material,
-        &font_atlas,
-        S("Settings"),
-        TranslationMatrix(Vec3f{
-            45.0f,
-            -300.0f,
-            0.0f,
-        }),
-        KRAFT_HEX(0x95a5a6)
-    );
-
-    Vec4f     logo_color = KRAFT_HEX(0xf1c40f);
-    Transform logo_transform = Transform{
-        .position = {-100.0f, 0.0, 0.0f},
-        .scale = {1.0f, 1.0f},
+    // The logo's vertex color stays the starting one; the "Logo Color" control changes its material's color
+    const Vec4f logo_vertex_color = KRAFT_HEX(0xf1c40f);
+    Vec4f       logo_color = logo_vertex_color;
+    Transform   logo_transform = Transform{
+          .position = {-100.0f, 0.0, 0.0f},
+          .scale = {1.0f, 1.0f},
     };
-    auto logo_text = r::RenderText(logo_text_material, &logo_font_atlas, S("sidekicks"), MatrixFromTransform(logo_transform), logo_color);
 
     bool play_selected = true;
 
@@ -921,13 +898,9 @@ int main(int argc, char** argv) {
             if ((!InputSystem::IsKeyDown(Keys::KEY_RIGHT) && InputSystem::WasKeyDown(Keys::KEY_RIGHT)) || (!InputSystem::IsKeyDown(Keys::KEY_LEFT) && InputSystem::WasKeyDown(Keys::KEY_LEFT))) {
                 if (play_selected) {
                     play_selected = false;
-                    play_button_text.MaterialInstance = unselected_text_material;
-                    settings_button_text.MaterialInstance = selected_text_material;
                     active_points_array = &points2_array;
                 } else {
                     play_selected = true;
-                    play_button_text.MaterialInstance = selected_text_material;
-                    settings_button_text.MaterialInstance = unselected_text_material;
                     active_points_array = &points1_array;
                 }
 
@@ -935,6 +908,13 @@ int main(int argc, char** argv) {
                     character_states[i].progress = 0.1f;
                 }
             }
+
+            // RenderText takes its geometry from this frame's memory, so the menu text is built again every frame
+            r::Renderable play_button_text =
+                r::RenderText(play_selected ? selected_text_material : unselected_text_material, &font_atlas, S("Play"), TranslationMatrix(Vec3f{-165.0f, -300.0f, 0.0f}), KRAFT_HEX(0xecf0f1));
+            r::Renderable settings_button_text =
+                r::RenderText(play_selected ? unselected_text_material : selected_text_material, &font_atlas, S("Settings"), TranslationMatrix(Vec3f{45.0f, -300.0f, 0.0f}), KRAFT_HEX(0x95a5a6));
+            r::Renderable logo_text = r::RenderText(logo_text_material, &logo_font_atlas, S("sidekicks"), MatrixFromTransform(logo_transform), logo_vertex_color);
             KRAFT_TIMING_STATS_ACCUM(scene_non_slug_update_timer, app_frame_stats.scene_non_slug_update_ms);
 
             KRAFT_TIMING_STATS_BEGIN(scene_non_slug_submit_timer);
@@ -1060,13 +1040,9 @@ int main(int argc, char** argv) {
                 MaterialSystem::SetProperty(logo_text_material, S("DiffuseColor"), logo_color);
             }
 
-            if (ImGui::DragFloat2("Logo Position", logo_transform.position._data)) {
-                logo_text.ModelMatrix = MatrixFromTransform(logo_transform);
-            }
-
-            if (ImGui::DragFloat2("Logo Scale", logo_transform.scale._data)) {
-                logo_text.ModelMatrix = MatrixFromTransform(logo_transform);
-            }
+            // The logo is built from logo_transform each frame
+            ImGui::DragFloat2("Logo Position", logo_transform.position._data);
+            ImGui::DragFloat2("Logo Scale", logo_transform.scale._data);
 
             if (ImGui::DragFloat2("Slug Matrix Position", slug_position._data)) {}
             if (ImGui::DragInt("Slug Matrix Rows", &rows)) {}
