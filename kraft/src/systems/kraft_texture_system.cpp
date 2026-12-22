@@ -16,7 +16,7 @@
 #define STBI_WINDOWS_UTF8
 #endif
 #define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
+#include <stb/stb_image.h>
 
 #define KRAFT_DEFAULT_DIFFUSE_TEXTURE_NAME S("default-diffuse")
 
