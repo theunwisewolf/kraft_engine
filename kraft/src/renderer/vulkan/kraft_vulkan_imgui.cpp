@@ -64,7 +64,7 @@ bool Init()
     pool_info.poolSizeCount = (u32)IM_ARRAYSIZE(pool_sizes);
     pool_info.pPoolSizes = pool_sizes;
 
-    KRAFT_VK_CHECK(vkCreateDescriptorPool(context->LogicalDevice.Handle, &pool_info, context->AllocationCallbacks, &ImGuiDescriptorPool));
+    KRAFT_VK_CHECK(vkCreateDescriptorPool(context->logical_device.handle, &pool_info, context->allocation_callbacks, &ImGuiDescriptorPool));
 
     Window*     kraft_window = Platform::GetWindow();
     GLFWwindow* platform_window = kraft_window->PlatformWindowHandle;
@@ -73,18 +73,18 @@ bool Init()
 
     ImGui_ImplGlfw_InitForVulkan(platform_window, true);
     ImGui_ImplVulkan_InitInfo init_info = {};
-    init_info.Instance = context->Instance;
-    init_info.PhysicalDevice = context->PhysicalDevice.Handle;
-    init_info.Device = context->LogicalDevice.Handle;
-    init_info.QueueFamily = context->PhysicalDevice.QueueFamilyInfo.GraphicsQueueIndex;
-    init_info.Queue = context->LogicalDevice.GraphicsQueue;
+    init_info.Instance = context->instance;
+    init_info.PhysicalDevice = context->physical_device.handle;
+    init_info.Device = context->logical_device.handle;
+    init_info.QueueFamily = context->physical_device.queue_family_info.graphics_queue_index;
+    init_info.Queue = context->logical_device.graphics_queue;
     init_info.PipelineCache = 0; // TODO: (amn) Pipeline cache
     init_info.DescriptorPool = ImGuiDescriptorPool;
     init_info.Subpass = 0;
-    init_info.MinImageCount = context->Swapchain.ImageCount;
-    init_info.ImageCount = context->Swapchain.ImageCount;
-    init_info.MSAASamples = context->Swapchain.MSAASampleCount;
-    init_info.Allocator = context->AllocationCallbacks;
+    init_info.MinImageCount = context->swapchain.image_count;
+    init_info.ImageCount = context->swapchain.image_count;
+    init_info.MSAASamples = context->swapchain.msaa_sample_count;
+    init_info.Allocator = context->allocation_callbacks;
     init_info.CheckVkResultFn = CheckVkResult;
 
 #if KRAFT_ENABLE_VK_DYNAMIC_RENDERING
@@ -103,7 +103,7 @@ bool Init()
     rendering_create_info.depthAttachmentFormat = VK_FORMAT_D32_SFLOAT; // TODO: Read from config
     init_info.PipelineRenderingCreateInfo = rendering_create_info;
 #else
-    initInfo.RenderPass = context->MainRenderPass.Handle;
+    initInfo.RenderPass = context->main_render_pass.handle;
 #endif
 
     ImGui_ImplVulkan_Init(&init_info);
@@ -122,9 +122,9 @@ bool BeginFrame()
 bool EndFrame(ImDrawData* draw_data)
 {
     VulkanContext*       context = VulkanRendererBackend::Context();
-    VulkanCommandBuffer* parent_command_buffer = VulkanResourceManagerApi::GetCommandBuffer(context->ActiveCommandBuffer);
+    VulkanCommandBuffer* parent_command_buffer = VulkanResourceManagerApi::GetCommandBuffer(context->active_command_buffer);
 
-    ImGui_ImplVulkan_RenderDrawData(draw_data, parent_command_buffer->Resource);
+    ImGui_ImplVulkan_RenderDrawData(draw_data, parent_command_buffer->resource);
 
     return true;
 }
@@ -134,7 +134,7 @@ ImTextureID AddTexture(Handle<Texture> texture_handle, Handle<TextureSampler> sa
     VulkanTexture*        texture = VulkanResourceManagerApi::GetTexture(texture_handle);
     VulkanTextureSampler* sampler = VulkanResourceManagerApi::GetTextureSampler(sampler_handle);
 
-    return ImGui_ImplVulkan_AddTexture(sampler->Sampler, texture->View, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    return ImGui_ImplVulkan_AddTexture(sampler->sampler, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
 void RemoveTexture(ImTextureID texture_id)
@@ -155,13 +155,13 @@ void PostFrameCleanup()
 bool Destroy()
 {
     VulkanContext* context = VulkanRendererBackend::Context();
-    vkDeviceWaitIdle(context->LogicalDevice.Handle);
+    vkDeviceWaitIdle(context->logical_device.handle);
 
     ImGui_ImplVulkan_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
 
-    vkDestroyDescriptorPool(context->LogicalDevice.Handle, ImGuiDescriptorPool, context->AllocationCallbacks);
+    vkDestroyDescriptorPool(context->logical_device.handle, ImGuiDescriptorPool, context->allocation_callbacks);
 
     return true;
 }

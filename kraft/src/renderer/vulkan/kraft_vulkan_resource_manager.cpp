@@ -5,8 +5,8 @@
 namespace kraft::r {
 
 static i32 FindMemoryIndex(VulkanPhysicalDevice device, u32 type_filter, u32 property_flags) {
-    for (u32 i = 0; i < device.MemoryProperties.memoryTypeCount; ++i) {
-        VkMemoryType type = device.MemoryProperties.memoryTypes[i];
+    for (u32 i = 0; i < device.memory_properties.memoryTypeCount; ++i) {
+        VkMemoryType type = device.memory_properties.memoryTypes[i];
         if (type_filter & (1 << i) && (type.propertyFlags & property_flags) == property_flags) {
             return i;
         }
@@ -16,7 +16,7 @@ static i32 FindMemoryIndex(VulkanPhysicalDevice device, u32 type_filter, u32 pro
 }
 
 static bool VulkanAllocateMemory(VulkanContext* context, VkDeviceSize size, i32 type_filter, VkMemoryPropertyFlags property_flags, VkMemoryAllocateFlags allocate_flags, VkDeviceMemory* out) {
-    i32 memory_type_index = FindMemoryIndex(context->PhysicalDevice, type_filter, property_flags);
+    i32 memory_type_index = FindMemoryIndex(context->physical_device, type_filter, property_flags);
     if (memory_type_index == -1) {
         KERROR("[VulkanAllocateMemory]: Failed to find suitable memoryType");
         return false;
@@ -32,7 +32,7 @@ static bool VulkanAllocateMemory(VulkanContext* context, VkDeviceSize size, i32 
         info.pNext = &flags_info;
     }
 
-    VkResult result = vkAllocateMemory(context->LogicalDevice.Handle, &info, context->AllocationCallbacks, out);
+    VkResult result = vkAllocateMemory(context->logical_device.handle, &info, context->allocation_callbacks, out);
     KRAFT_VK_CHECK(result);
 
     return true;
@@ -125,7 +125,7 @@ static VulkanResourceManagerState* state = nullptr;
 
 static void Clear() {
     VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VkDevice       device = context->logical_device.handle;
 
     // We don't have to check if the handle to any resource is invalid here in any of the cleanup code
     // because vk___ functions don't do anything if the passed handle is "NULL"
@@ -134,45 +134,45 @@ static void Clear() {
         VulkanRenderPass& RenderPass = state->render_pass_pool.data[i];
         vkDeviceWaitIdle(device);
 
-        vkDestroyFramebuffer(device, RenderPass.Framebuffer.Handle, context->AllocationCallbacks);
-        vkDestroyRenderPass(device, RenderPass.Handle, context->AllocationCallbacks);
+        vkDestroyFramebuffer(device, RenderPass.framebuffer.handle, context->allocation_callbacks);
+        vkDestroyRenderPass(device, RenderPass.handle, context->allocation_callbacks);
 
-        RenderPass.Framebuffer.Handle = 0;
-        RenderPass.Handle = 0;
+        RenderPass.framebuffer.handle = 0;
+        RenderPass.handle = 0;
     }
 
     for (int i = 0; i < state->texture_pool.GetCapacity(); i++) {
         VulkanTexture& texture = state->texture_pool.data[i];
-        if (texture.View) {
-            vkDestroyImageView(device, texture.View, context->AllocationCallbacks);
-            texture.View = 0;
+        if (texture.view) {
+            vkDestroyImageView(device, texture.view, context->allocation_callbacks);
+            texture.view = 0;
         }
 
-        if (texture.Memory) {
-            vkFreeMemory(device, texture.Memory, context->AllocationCallbacks);
-            texture.Memory = 0;
+        if (texture.memory) {
+            vkFreeMemory(device, texture.memory, context->allocation_callbacks);
+            texture.memory = 0;
         }
 
-        if (texture.Image) {
-            vkDestroyImage(device, texture.Image, context->AllocationCallbacks);
-            texture.Image = 0;
+        if (texture.image) {
+            vkDestroyImage(device, texture.image, context->allocation_callbacks);
+            texture.image = 0;
         }
     }
 
     for (int i = 0; i < state->texture_sampler_pool.GetCapacity(); i++) {
         VulkanTextureSampler& sampler = state->texture_sampler_pool.data[i];
 
-        vkDestroySampler(device, sampler.Sampler, context->AllocationCallbacks);
-        sampler.Sampler = 0;
+        vkDestroySampler(device, sampler.sampler, context->allocation_callbacks);
+        sampler.sampler = 0;
     }
 
     for (int i = 0; i < state->buffer_pool.GetCapacity(); i++) {
         VulkanBuffer& buffer = state->buffer_pool.data[i];
-        vkFreeMemory(device, buffer.Memory, context->AllocationCallbacks);
-        vkDestroyBuffer(device, buffer.Handle, context->AllocationCallbacks);
+        vkFreeMemory(device, buffer.memory, context->allocation_callbacks);
+        vkDestroyBuffer(device, buffer.handle, context->allocation_callbacks);
 
-        buffer.Memory = 0;
-        buffer.Handle = 0;
+        buffer.memory = 0;
+        buffer.handle = 0;
     }
 
     // We don't have to release command buffers individually, we can just delete the pool they were allocated from
@@ -181,27 +181,27 @@ static void Clear() {
     //     CommandBuffer&       CmdBufferMetadata = state->CmdBufferPool.AuxiliaryData[i];
     //     VulkanCommandBuffer& CmdBuffer = state->CmdBufferPool.Data[i];
 
-    //     vkFreeCommandBuffers(device, CmdBuffer.Pool, 1, &CmdBuffer.Resource);
-    //     CmdBuffer.Resource = 0;
-    //     CmdBuffer.Pool = 0;
-    //     CmdBuffer.State = VULKAN_COMMAND_BUFFER_STATE_NOT_ALLOCATED;
+    //     vkFreeCommandBuffers(device, CmdBuffer.pool, 1, &CmdBuffer.resource);
+    //     CmdBuffer.resource = 0;
+    //     CmdBuffer.pool = 0;
+    //     CmdBuffer.state = VULKAN_COMMAND_BUFFER_STATE_NOT_ALLOCATED;
     // }
 
     for (int i = 0; i < state->cmd_pool_pool.GetCapacity(); i++) {
         VulkanCommandPool& cmd_pool = state->cmd_pool_pool.data[i];
-        vkDestroyCommandPool(device, cmd_pool.Resource, context->AllocationCallbacks);
-        cmd_pool.Resource = 0;
+        vkDestroyCommandPool(device, cmd_pool.resource, context->allocation_callbacks);
+        cmd_pool.resource = 0;
     }
 
     for (int i = 0; i < state->bind_group_pool.GetCapacity(); i++) {
         VulkanBindGroup& bind_group = state->bind_group_pool.data[i];
-        vkDestroyDescriptorSetLayout(device, bind_group.layout, context->AllocationCallbacks);
+        vkDestroyDescriptorSetLayout(device, bind_group.layout, context->allocation_callbacks);
         bind_group.layout = 0;
         bind_group.set = 0;
     }
 
     if (state->descriptor_pool) {
-        vkDestroyDescriptorPool(device, state->descriptor_pool, context->AllocationCallbacks);
+        vkDestroyDescriptorPool(device, state->descriptor_pool, context->allocation_callbacks);
         state->descriptor_pool = VK_NULL_HANDLE;
     }
 }
@@ -210,8 +210,8 @@ static Handle<Texture> CreateTexture(const TextureDescription& description) {
     KASSERT(description.Dimensions.x > 0 && description.Dimensions.y > 0 && description.Dimensions.z > 0 && description.Dimensions.w > 0);
 
     VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
-    VulkanTexture output = {};
+    VkDevice       device = context->logical_device.handle;
+    VulkanTexture  output = {};
 
     // Create a VkImage
     if (description.Tiling == TextureTiling::Linear) {
@@ -234,10 +234,10 @@ static Handle<Texture> CreateTexture(const TextureDescription& description) {
     create_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
     // If we have a depth format, ensure it is supported by the physical device
-    if (description.Format >= Format::D16_UNORM && create_info.format != context->PhysicalDevice.DepthBufferFormat) {
+    if (description.Format >= Format::D16_UNORM && create_info.format != context->physical_device.depth_buffer_format) {
         VkImageFormatProperties format_properties;
-        VkResult result = vkGetPhysicalDeviceImageFormatProperties(
-            context->PhysicalDevice.Handle, create_info.format, create_info.imageType, create_info.tiling, create_info.usage, create_info.flags, &format_properties
+        VkResult                result = vkGetPhysicalDeviceImageFormatProperties(
+            context->physical_device.handle, create_info.format, create_info.imageType, create_info.tiling, create_info.usage, create_info.flags, &format_properties
         );
 
         if (result == VK_ERROR_FORMAT_NOT_SUPPORTED) {
@@ -246,31 +246,31 @@ static Handle<Texture> CreateTexture(const TextureDescription& description) {
                 "depth buffer format",
                 Format::String(description.Format)
             );
-            create_info.format = context->PhysicalDevice.DepthBufferFormat;
+            create_info.format = context->physical_device.depth_buffer_format;
         }
     }
 
     // Ensure the image format is supported
-    VkResult result = vkCreateImage(device, &create_info, context->AllocationCallbacks, &output.Image);
+    VkResult result = vkCreateImage(device, &create_info, context->allocation_callbacks, &output.image);
     if (result != VK_SUCCESS) {
         return Handle<Texture>::Invalid();
     }
 
-    KRAFT_RENDERER_SET_OBJECT_NAME(output.Image, VK_OBJECT_TYPE_IMAGE, description.DebugName);
+    KRAFT_RENDERER_SET_OBJECT_NAME(output.image, VK_OBJECT_TYPE_IMAGE, description.DebugName);
 
     VkMemoryRequirements memory_requirements = {};
-    vkGetImageMemoryRequirements(device, output.Image, &memory_requirements);
-    if (!VulkanAllocateMemory(context, memory_requirements.size, memory_requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, &output.Memory)) {
+    vkGetImageMemoryRequirements(device, output.image, &memory_requirements);
+    if (!VulkanAllocateMemory(context, memory_requirements.size, memory_requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0, &output.memory)) {
         return Handle<Texture>::Invalid();
     }
 
-    KRAFT_RENDERER_SET_OBJECT_NAME(output.Memory, VK_OBJECT_TYPE_DEVICE_MEMORY, description.DebugName);
+    KRAFT_RENDERER_SET_OBJECT_NAME(output.memory, VK_OBJECT_TYPE_DEVICE_MEMORY, description.DebugName);
 
-    KRAFT_VK_CHECK(vkBindImageMemory(device, output.Image, output.Memory, 0));
+    KRAFT_VK_CHECK(vkBindImageMemory(device, output.image, output.memory, 0));
 
     // Now create the image view
     VkImageViewCreateInfo view_create_info = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-    view_create_info.image = output.Image;
+    view_create_info.image = output.image;
     view_create_info.viewType = description.Type == TextureType::Type2D ? VK_IMAGE_VIEW_TYPE_2D : (description.Type == TextureType::Type1D ? VK_IMAGE_VIEW_TYPE_1D : VK_IMAGE_VIEW_TYPE_3D);
     view_create_info.format = create_info.format;
     view_create_info.subresourceRange.aspectMask = GetImageAspectMask(description.Format);
@@ -283,8 +283,8 @@ static Handle<Texture> CreateTexture(const TextureDescription& description) {
     // ImageViewCreateInfo.components.b = VK_COMPONENT_SWIZZLE_R;
     // ImageViewCreateInfo.components.a = VK_COMPONENT_SWIZZLE_ONE;
 
-    KRAFT_VK_CHECK(vkCreateImageView(device, &view_create_info, context->AllocationCallbacks, &output.View));
-    KRAFT_RENDERER_SET_OBJECT_NAME(output.View, VK_OBJECT_TYPE_IMAGE_VIEW, description.DebugName);
+    KRAFT_VK_CHECK(vkCreateImageView(device, &view_create_info, context->allocation_callbacks, &output.view));
+    KRAFT_RENDERER_SET_OBJECT_NAME(output.view, VK_OBJECT_TYPE_IMAGE_VIEW, description.DebugName);
 
     Texture metadata = {
         .Width = description.Dimensions.x,
@@ -313,8 +313,8 @@ static Handle<TextureSampler> CreateTextureSampler(const TextureSamplerDescripti
         }
     }
 
-    VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VulkanContext*       context = VulkanRendererBackend::Context();
+    VkDevice             device = context->logical_device.handle;
     VulkanTextureSampler output = {};
 
     VkSamplerCreateInfo info = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -331,8 +331,8 @@ static Handle<TextureSampler> CreateTextureSampler(const TextureSamplerDescripti
     info.anisotropyEnable = description.AnisotropyEnabled;
     info.unnormalizedCoordinates = VK_FALSE;
 
-    KRAFT_VK_CHECK(vkCreateSampler(device, &info, context->AllocationCallbacks, &output.Sampler));
-    KRAFT_RENDERER_SET_OBJECT_NAME(output.Sampler, VK_OBJECT_TYPE_SAMPLER, description.DebugName);
+    KRAFT_VK_CHECK(vkCreateSampler(device, &info, context->allocation_callbacks, &output.sampler));
+    KRAFT_RENDERER_SET_OBJECT_NAME(output.sampler, VK_OBJECT_TYPE_SAMPLER, description.DebugName);
 
     TextureSampler metadata{.description = description};
 
@@ -340,9 +340,9 @@ static Handle<TextureSampler> CreateTextureSampler(const TextureSamplerDescripti
 }
 
 static Handle<Buffer> CreateBuffer(const BufferDescription& description) {
-    VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
-    VulkanBuffer output = {};
+    VulkanContext*        context = VulkanRendererBackend::Context();
+    VkDevice              device = context->logical_device.handle;
+    VulkanBuffer          output = {};
     VkMemoryPropertyFlags memory_properties = ToVulkanMemoryPropertyFlags(description.MemoryPropertyFlags);
     VkMemoryAllocateFlags allocate_flags = ToVulkanMemoryAllocateFlags(description.MemoryAllocationFlags);
     if (description.UsageFlags & BUFFER_USAGE_FLAGS_SHADER_DEVICE_ADDRESS) {
@@ -351,9 +351,9 @@ static Handle<Buffer> CreateBuffer(const BufferDescription& description) {
     u64 actual_size = description.Size; // TODO: Fix
 
     if (description.UsageFlags & BufferUsageFlags::BUFFER_USAGE_FLAGS_UNIFORM_BUFFER) {
-        actual_size = math::AlignUp(actual_size, context->PhysicalDevice.Properties.limits.minUniformBufferOffsetAlignment);
+        actual_size = math::AlignUp(actual_size, context->physical_device.properties.limits.minUniformBufferOffsetAlignment);
     } else if (description.UsageFlags & BufferUsageFlags::BUFFER_USAGE_FLAGS_STORAGE_BUFFER) {
-        actual_size = math::AlignUp(actual_size, context->PhysicalDevice.Properties.limits.minStorageBufferOffsetAlignment);
+        actual_size = math::AlignUp(actual_size, context->physical_device.properties.limits.minStorageBufferOffsetAlignment);
     }
 
     VkBufferCreateInfo create_info = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -361,30 +361,30 @@ static Handle<Buffer> CreateBuffer(const BufferDescription& description) {
     create_info.sharingMode = ToVulkanSharingMode(description.SharingMode);
     create_info.usage = ToVulkanBufferUsage(description.UsageFlags);
 
-    KRAFT_VK_CHECK(vkCreateBuffer(device, &create_info, context->AllocationCallbacks, &output.Handle));
-    KRAFT_RENDERER_SET_OBJECT_NAME(output.Handle, VK_OBJECT_TYPE_BUFFER, description.DebugName);
+    KRAFT_VK_CHECK(vkCreateBuffer(device, &create_info, context->allocation_callbacks, &output.handle));
+    KRAFT_RENDERER_SET_OBJECT_NAME(output.handle, VK_OBJECT_TYPE_BUFFER, description.DebugName);
 
     VkMemoryRequirements memory_requirements;
-    vkGetBufferMemoryRequirements(device, output.Handle, &memory_requirements);
+    vkGetBufferMemoryRequirements(device, output.handle, &memory_requirements);
 
-    if (!VulkanAllocateMemory(context, memory_requirements.size, memory_requirements.memoryTypeBits, memory_properties, allocate_flags, &output.Memory)) {
+    if (!VulkanAllocateMemory(context, memory_requirements.size, memory_requirements.memoryTypeBits, memory_properties, allocate_flags, &output.memory)) {
         return Handle<Buffer>::Invalid();
     }
 
     if (description.BindMemory) {
-        KRAFT_VK_CHECK(vkBindBufferMemory(device, output.Handle, output.Memory, 0));
+        KRAFT_VK_CHECK(vkBindBufferMemory(device, output.handle, output.memory, 0));
     }
 
     // Get the device address if this buffer is to be used as a raw pointer in shaders
     if (description.UsageFlags & BUFFER_USAGE_FLAGS_SHADER_DEVICE_ADDRESS) {
         VkBufferDeviceAddressInfo addr_info = {VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
-        addr_info.buffer = output.Handle;
+        addr_info.buffer = output.handle;
         output.device_address = vkGetBufferDeviceAddress(device, &addr_info);
     }
 
     void* ptr = nullptr;
     if (description.MapMemory) {
-        vkMapMemory(device, output.Memory, 0, VK_WHOLE_SIZE, 0, &ptr);
+        vkMapMemory(device, output.memory, 0, VK_WHOLE_SIZE, 0, &ptr);
     }
 
     return state->buffer_pool.Insert({.Size = actual_size, .Ptr = ptr}, output);
@@ -396,16 +396,16 @@ static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& descript
 #endif
 
     VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VkDevice       device = context->logical_device.handle;
 
-    VkSubpassDescription subpasses[8];
-    u32 subpasses_index = 0;
-    VkAttachmentReference depth_attachment_ref;
-    VkAttachmentReference color_attachment_refs[31] = {};
-    u32 attachment_refs_index = 0;
+    VkSubpassDescription    subpasses[8];
+    u32                     subpasses_index = 0;
+    VkAttachmentReference   depth_attachment_ref;
+    VkAttachmentReference   color_attachment_refs[31] = {};
+    u32                     attachment_refs_index = 0;
     VkAttachmentDescription attachments[31 + 1] = {};
-    VkImageView framebuffer_image_views[31 + 1] = {};
-    u32 attachments_index = 0;
+    VkImageView             framebuffer_image_views[31 + 1] = {};
+    u32                     attachments_index = 0;
 
     bool has_depth_target = false;
     for (i32 i = 0; i < description.Layout.Subpasses.Size(); i++) {
@@ -438,8 +438,8 @@ static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& descript
     // Create color attachments
     for (i32 i = 0; i < description.ColorTargets.Size(); i++) {
         const ColorTarget& target = description.ColorTargets[i];
-        Texture* texture = state->texture_pool.GetAuxiliaryData(target.Texture);
-        VulkanTexture* vk_texture = state->texture_pool.Get(target.Texture);
+        Texture*           texture = state->texture_pool.GetAuxiliaryData(target.Texture);
+        VulkanTexture*     vk_texture = state->texture_pool.Get(target.Texture);
 
         attachments[attachments_index] = {};
         attachments[attachments_index].format = ToVulkanFormat(texture->TextureFormat);
@@ -449,13 +449,13 @@ static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& descript
         attachments[attachments_index].initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         attachments[attachments_index].finalLayout = ToVulkanImageLayout(target.NextUsage);
 
-        framebuffer_image_views[attachments_index] = vk_texture->View;
+        framebuffer_image_views[attachments_index] = vk_texture->view;
 
         attachments_index++;
     }
 
     if (has_depth_target) {
-        Texture* depth_texture = state->texture_pool.GetAuxiliaryData(description.DepthTarget.Texture);
+        Texture*       depth_texture = state->texture_pool.GetAuxiliaryData(description.DepthTarget.Texture);
         VulkanTexture* vk_depth_texture = state->texture_pool.Get(description.DepthTarget.Texture);
 
         attachments[attachments_index] = {};
@@ -471,7 +471,7 @@ static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& descript
         // VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ? Figure this out
         attachments[attachments_index].finalLayout = ToVulkanImageLayout(description.DepthTarget.NextUsage);
 
-        framebuffer_image_views[attachments_index] = vk_depth_texture->View;
+        framebuffer_image_views[attachments_index] = vk_depth_texture->view;
 
         attachments_index++;
     }
@@ -504,21 +504,21 @@ static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& descript
     create_info.pSubpasses = subpasses;
 
     VulkanRenderPass out_render_pass;
-    KRAFT_VK_CHECK(vkCreateRenderPass(device, &create_info, context->AllocationCallbacks, &out_render_pass.Handle));
-    KRAFT_RENDERER_SET_OBJECT_NAME(out_render_pass.Handle, VK_OBJECT_TYPE_RENDER_PASS, description.DebugName);
+    KRAFT_VK_CHECK(vkCreateRenderPass(device, &create_info, context->allocation_callbacks, &out_render_pass.handle));
+    KRAFT_RENDERER_SET_OBJECT_NAME(out_render_pass.handle, VK_OBJECT_TYPE_RENDER_PASS, description.DebugName);
 
-    out_render_pass.Framebuffer.AttachmentCount = attachments_index;
+    out_render_pass.framebuffer.attachment_count = attachments_index;
 
     VkFramebufferCreateInfo info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
     info.attachmentCount = attachments_index;
     info.pAttachments = framebuffer_image_views;
     info.width = (u32)description.Dimensions.x;
     info.height = (u32)description.Dimensions.y;
-    info.renderPass = out_render_pass.Handle;
+    info.renderPass = out_render_pass.handle;
     info.layers = 1;
 
-    KRAFT_VK_CHECK(vkCreateFramebuffer(device, &info, context->AllocationCallbacks, &out_render_pass.Framebuffer.Handle));
-    KRAFT_RENDERER_SET_OBJECT_NAME(out_render_pass.Framebuffer.Handle, VK_OBJECT_TYPE_FRAMEBUFFER, description.DebugName);
+    KRAFT_VK_CHECK(vkCreateFramebuffer(device, &info, context->allocation_callbacks, &out_render_pass.framebuffer.handle));
+    KRAFT_RENDERER_SET_OBJECT_NAME(out_render_pass.framebuffer.handle, VK_OBJECT_TYPE_FRAMEBUFFER, description.DebugName);
 
     return state->render_pass_pool.Insert(
         {
@@ -532,28 +532,28 @@ static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& descript
 
 static Handle<CommandBuffer> CreateCommandBuffer(const CommandBufferDescription& description) {
     VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VkDevice       device = context->logical_device.handle;
 
     // If no command pool is specified, use the default one
     VulkanCommandPool* cmd_pool = {};
     if (description.CommandPool) {
         cmd_pool = state->cmd_pool_pool.Get(description.CommandPool);
     } else {
-        cmd_pool = state->cmd_pool_pool.Get(context->GraphicsCommandPool);
+        cmd_pool = state->cmd_pool_pool.Get(context->graphics_command_pool);
     }
 
     VkCommandBufferAllocateInfo allocate_info = {};
     allocate_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-    allocate_info.commandPool = cmd_pool->Resource;
+    allocate_info.commandPool = cmd_pool->resource;
     allocate_info.level = description.Primary ? VK_COMMAND_BUFFER_LEVEL_PRIMARY : VK_COMMAND_BUFFER_LEVEL_SECONDARY;
     allocate_info.commandBufferCount = 1;
 
     VulkanCommandBuffer out = {};
-    KRAFT_VK_CHECK(vkAllocateCommandBuffers(device, &allocate_info, &out.Resource));
-    out.State = VULKAN_COMMAND_BUFFER_STATE_READY;
-    out.Pool = cmd_pool->Resource;
+    KRAFT_VK_CHECK(vkAllocateCommandBuffers(device, &allocate_info, &out.resource));
+    out.state = VULKAN_COMMAND_BUFFER_STATE_READY;
+    out.pool = cmd_pool->resource;
 
-    KRAFT_RENDERER_SET_OBJECT_NAME(out.Resource, VK_OBJECT_TYPE_COMMAND_BUFFER, description.DebugName);
+    KRAFT_RENDERER_SET_OBJECT_NAME(out.resource, VK_OBJECT_TYPE_COMMAND_BUFFER, description.DebugName);
 
     if (description.Begin) {
         VulkanBeginCommandBuffer(&out, description.SingleUse, description.RenderPassContinue, description.SimultaneousUse);
@@ -563,17 +563,17 @@ static Handle<CommandBuffer> CreateCommandBuffer(const CommandBufferDescription&
 }
 
 static Handle<CommandPool> CreateCommandPool(const CommandPoolDescription& description) {
-    VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VulkanContext*    context = VulkanRendererBackend::Context();
+    VkDevice          device = context->logical_device.handle;
     VulkanCommandPool out = {};
 
     VkCommandPoolCreateInfo info = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     info.queueFamilyIndex = description.QueueFamilyIndex;
     info.flags = ToVulkanCommandPoolCreateFlags(description.Flags);
 
-    KRAFT_VK_CHECK(vkCreateCommandPool(device, &info, context->AllocationCallbacks, &out.Resource));
+    KRAFT_VK_CHECK(vkCreateCommandPool(device, &info, context->allocation_callbacks, &out.resource));
 
-    KRAFT_RENDERER_SET_OBJECT_NAME(out.Resource, VK_OBJECT_TYPE_COMMAND_POOL, description.DebugName);
+    KRAFT_RENDERER_SET_OBJECT_NAME(out.resource, VK_OBJECT_TYPE_COMMAND_POOL, description.DebugName);
 
     return state->cmd_pool_pool.Insert({}, out);
 }
@@ -583,7 +583,7 @@ static void EnsureDescriptorPool() {
         return;
 
     VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VkDevice       device = context->logical_device.handle;
 
     VkDescriptorPoolSize pool_sizes[] = {
         {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
@@ -597,12 +597,12 @@ static void EnsureDescriptorPool() {
     pool_info.pPoolSizes = pool_sizes;
     pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
 
-    KRAFT_VK_CHECK(vkCreateDescriptorPool(device, &pool_info, context->AllocationCallbacks, &state->descriptor_pool));
+    KRAFT_VK_CHECK(vkCreateDescriptorPool(device, &pool_info, context->allocation_callbacks, &state->descriptor_pool));
 }
 
 static Handle<BindGroup> CreateBindGroup(const BindGroupDescription& description) {
-    VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
+    VulkanContext*  context = VulkanRendererBackend::Context();
+    VkDevice        device = context->logical_device.handle;
     VulkanBindGroup out = {};
 
     EnsureDescriptorPool();
@@ -622,7 +622,7 @@ static Handle<BindGroup> CreateBindGroup(const BindGroupDescription& description
     layout_create_info.bindingCount = description.entry_count;
     layout_create_info.pBindings = &bindings[0];
 
-    KRAFT_VK_CHECK(vkCreateDescriptorSetLayout(device, &layout_create_info, context->AllocationCallbacks, &out.layout));
+    KRAFT_VK_CHECK(vkCreateDescriptorSetLayout(device, &layout_create_info, context->allocation_callbacks, &out.layout));
 
     VkDescriptorSetAllocateInfo alloc_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc_info.descriptorPool = state->descriptor_pool;
@@ -631,9 +631,9 @@ static Handle<BindGroup> CreateBindGroup(const BindGroupDescription& description
 
     KRAFT_VK_CHECK(vkAllocateDescriptorSets(device, &alloc_info, &out.set));
 
-    VkWriteDescriptorSet writes[16] = {};
+    VkWriteDescriptorSet   writes[16] = {};
     VkDescriptorBufferInfo buffer_infos[16] = {};
-    VkDescriptorImageInfo image_infos[16] = {};
+    VkDescriptorImageInfo  image_infos[16] = {};
 
     for (u32 i = 0; i < description.entry_count; i++) {
         BindGroupEntry* entry = &description.entries[i];
@@ -646,17 +646,17 @@ static Handle<BindGroup> CreateBindGroup(const BindGroupDescription& description
         writes[i].descriptorType = ToVulkanResourceType(entry->type);
 
         if (entry->type == ResourceType::Sampler) {
-            VulkanTexture* vk_texture = VulkanResourceManagerApi::GetTexture(entry->texture);
+            VulkanTexture*        vk_texture = VulkanResourceManagerApi::GetTexture(entry->texture);
             VulkanTextureSampler* vk_sampler = VulkanResourceManagerApi::GetTextureSampler(entry->sampler);
 
-            image_infos[i].imageView = vk_texture->View;
+            image_infos[i].imageView = vk_texture->view;
             image_infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            image_infos[i].sampler = vk_sampler->Sampler;
+            image_infos[i].sampler = vk_sampler->sampler;
             writes[i].pImageInfo = &image_infos[i];
         } else {
             VulkanBuffer* vk_buffer = VulkanResourceManagerApi::GetBuffer(entry->buffer);
 
-            buffer_infos[i].buffer = vk_buffer->Handle;
+            buffer_infos[i].buffer = vk_buffer->handle;
             buffer_infos[i].offset = 0;
             buffer_infos[i].range = VK_WHOLE_SIZE;
             writes[i].pBufferInfo = &buffer_infos[i];
@@ -695,13 +695,13 @@ static void DestroyCommandPool(Handle<CommandPool> handle) {
 
 static u8* GetBufferData(Handle<Buffer> handle) {
     VulkanContext* context = VulkanRendererBackend::Context();
-    VkDevice device = context->LogicalDevice.Handle;
-    Buffer* buffer = state->buffer_pool.GetAuxiliaryData(handle);
-    VulkanBuffer* gpu_buffer = state->buffer_pool.Get(handle);
+    VkDevice       device = context->logical_device.handle;
+    Buffer*        buffer = state->buffer_pool.GetAuxiliaryData(handle);
+    VulkanBuffer*  gpu_buffer = state->buffer_pool.Get(handle);
 
     // Map the buffer first if it not mapped yet
     if (!buffer->Ptr) {
-        KRAFT_VK_CHECK(vkMapMemory(device, gpu_buffer->Memory, 0, VK_WHOLE_SIZE, 0, &buffer->Ptr));
+        KRAFT_VK_CHECK(vkMapMemory(device, gpu_buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->Ptr));
     }
 
     return (u8*)buffer->Ptr;
@@ -718,7 +718,7 @@ static BufferView CreateTempBuffer(u64 size) {
 
 static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 buffer_offset) {
     VulkanContext* context = VulkanRendererBackend::Context();
-    Texture* metadata = state->texture_pool.GetAuxiliaryData(texture);
+    Texture*       metadata = state->texture_pool.GetAuxiliaryData(texture);
     KASSERT(metadata);
 
     VulkanTexture* gpu_texture = state->texture_pool.Get(texture);
@@ -729,7 +729,7 @@ static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 bu
 
     // Allocate a single use command buffer
     Handle<CommandBuffer> temp_cmd_buffer = CreateCommandBuffer({
-        .CommandPool = context->GraphicsCommandPool,
+        .CommandPool = context->graphics_command_pool,
         .Primary = true,
         .Begin = true,
         .SingleUse = true,
@@ -739,7 +739,7 @@ static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 bu
 
     // Default image layout is undefined, so make it transfer dst optimal
     // This will change the image layout to VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-    VulkanTransitionImageLayout(context, gpu_temp_cmd_buffer, gpu_texture->Image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VulkanTransitionImageLayout(context, gpu_temp_cmd_buffer, gpu_texture->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
     // Copy the image pixels from the staging buffer to the image using the temp command buffer
     VkBufferImageCopy region = {};
@@ -753,14 +753,14 @@ static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 bu
     region.imageExtent.height = (u32)metadata->Height;
     region.imageExtent.depth = 1;
 
-    vkCmdCopyBufferToImage(gpu_temp_cmd_buffer->Resource, gpu_buffer->Handle, gpu_texture->Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    vkCmdCopyBufferToImage(gpu_temp_cmd_buffer->resource, gpu_buffer->handle, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
 
     // Transition the layout from VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL -> VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     // so the image turns into a suitable format for the shader to read
-    VulkanTransitionImageLayout(context, gpu_temp_cmd_buffer, gpu_texture->Image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    VulkanTransitionImageLayout(context, gpu_temp_cmd_buffer, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     // End our temp command buffer
-    VulkanEndAndSubmitSingleUseCommandBuffer(context, gpu_temp_cmd_buffer->Pool, gpu_temp_cmd_buffer, context->LogicalDevice.GraphicsQueue);
+    VulkanEndAndSubmitSingleUseCommandBuffer(context, gpu_temp_cmd_buffer->pool, gpu_temp_cmd_buffer, context->logical_device.graphics_queue);
     DestroyCommandBuffer(temp_cmd_buffer);
 
     return true;
@@ -781,7 +781,7 @@ static bool UploadBuffer(const UploadBufferDescription& description) {
 
     // Allocate a single use command buffer
     Handle<CommandBuffer> temp_cmd_buf = CreateCommandBuffer({
-        .CommandPool = context->GraphicsCommandPool,
+        .CommandPool = context->graphics_command_pool,
         .Primary = true,
         .Begin = true,
         .SingleUse = true,
@@ -794,8 +794,8 @@ static bool UploadBuffer(const UploadBufferDescription& description) {
     buffer_copy_info.srcOffset = description.SrcOffset;
     buffer_copy_info.dstOffset = description.DstOffset;
 
-    vkCmdCopyBuffer(gpu_temp_cmd_buf->Resource, src->Handle, dst->Handle, 1, &buffer_copy_info);
-    VulkanEndAndSubmitSingleUseCommandBuffer(context, gpu_temp_cmd_buf->Pool, gpu_temp_cmd_buf, context->LogicalDevice.GraphicsQueue);
+    vkCmdCopyBuffer(gpu_temp_cmd_buf->resource, src->handle, dst->handle, 1, &buffer_copy_info);
+    VulkanEndAndSubmitSingleUseCommandBuffer(context, gpu_temp_cmd_buf->pool, gpu_temp_cmd_buf, context->logical_device.graphics_queue);
     DestroyCommandBuffer(temp_cmd_buf);
 
     return true;
@@ -805,10 +805,10 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
     KASSERT(description.SrcTexture.IsInvalid() == false);
     KASSERT(description.OutBuffer);
 
-    Texture* metadata = state->texture_pool.GetAuxiliaryData(description.SrcTexture);
-    u32 width_to_read = description.Width == 0 ? (u32)metadata->Width : (u32)description.Width;
-    u32 height_to_read = description.Height == 0 ? (u32)metadata->Height : (u32)description.Height;
-    u32 staging_buffer_size = width_to_read * height_to_read * 4;
+    Texture*   metadata = state->texture_pool.GetAuxiliaryData(description.SrcTexture);
+    u32        width_to_read = description.Width == 0 ? (u32)metadata->Width : (u32)description.Width;
+    u32        height_to_read = description.Height == 0 ? (u32)metadata->Height : (u32)description.Height;
+    u32        staging_buffer_size = width_to_read * height_to_read * 4;
     BufferView staging_buffer = CreateTempBuffer(staging_buffer_size);
 
     if (description.OutBufferSize < staging_buffer_size) {
@@ -817,16 +817,16 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
 
     VulkanContext* context = VulkanRendererBackend::Context();
     VulkanTexture* gpu_texture = state->texture_pool.Get(description.SrcTexture);
-    VulkanBuffer* gpu_buffer = state->buffer_pool.Get(staging_buffer.GPUBuffer);
+    VulkanBuffer*  gpu_buffer = state->buffer_pool.Get(staging_buffer.GPUBuffer);
 
     Handle<CommandBuffer> temp_cmd_buf = description.CmdBuffer;
-    VulkanCommandBuffer* gpu_temp_cmd_buf;
+    VulkanCommandBuffer*  gpu_temp_cmd_buf;
     if (description.CmdBuffer) {
         gpu_temp_cmd_buf = state->cmd_buffer_pool.Get(description.CmdBuffer);
     } else {
         // Allocate a single use command buffer
         temp_cmd_buf = CreateCommandBuffer({
-            .CommandPool = context->GraphicsCommandPool,
+            .CommandPool = context->graphics_command_pool,
             .Primary = true,
             .Begin = true,
             .SingleUse = true,
@@ -836,7 +836,7 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
     }
 
     // We are going to copy the image to a buffer, so convert it to a "Transfer optimal" format
-    VulkanTransitionImageLayout(context, gpu_temp_cmd_buf, gpu_texture->Image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VulkanTransitionImageLayout(context, gpu_temp_cmd_buf, gpu_texture->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 
     KASSERT(metadata);
     VkBufferImageCopy region = {
@@ -863,12 +863,12 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
             },
     };
 
-    vkCmdCopyImageToBuffer(gpu_temp_cmd_buf->Resource, gpu_texture->Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu_buffer->Handle, 1, &region);
+    vkCmdCopyImageToBuffer(gpu_temp_cmd_buf->resource, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu_buffer->handle, 1, &region);
 
     // Transition the image back to a "shader friendly" layout
-    VulkanTransitionImageLayout(context, gpu_temp_cmd_buf, gpu_texture->Image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    VulkanTransitionImageLayout(context, gpu_temp_cmd_buf, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-    VulkanEndAndSubmitSingleUseCommandBuffer(context, gpu_temp_cmd_buf->Pool, gpu_temp_cmd_buf, context->LogicalDevice.GraphicsQueue);
+    VulkanEndAndSubmitSingleUseCommandBuffer(context, gpu_temp_cmd_buf->pool, gpu_temp_cmd_buf, context->logical_device.graphics_queue);
     DestroyCommandBuffer(temp_cmd_buf);
 
     MemCpy(description.OutBuffer, staging_buffer.Ptr, staging_buffer_size);
@@ -890,77 +890,77 @@ static void EndFrame(u64 frame_number) {
     // Render passes will be destroyed first because they may be referencing images
     state->render_pass_pool.Cleanup([](VulkanRenderPass* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
+        VkDevice       device = context->logical_device.handle;
         vkDeviceWaitIdle(device);
 
-        vkDestroyFramebuffer(device, resource->Framebuffer.Handle, context->AllocationCallbacks);
-        vkDestroyRenderPass(device, resource->Handle, context->AllocationCallbacks);
+        vkDestroyFramebuffer(device, resource->framebuffer.handle, context->allocation_callbacks);
+        vkDestroyRenderPass(device, resource->handle, context->allocation_callbacks);
 
-        resource->Framebuffer.Handle = 0;
-        resource->Handle = 0;
+        resource->framebuffer.handle = 0;
+        resource->handle = 0;
     });
 
     state->texture_pool.Cleanup([](VulkanTexture* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
+        VkDevice       device = context->logical_device.handle;
 
-        if (resource->View) {
-            vkDestroyImageView(device, resource->View, context->AllocationCallbacks);
-            resource->View = 0;
+        if (resource->view) {
+            vkDestroyImageView(device, resource->view, context->allocation_callbacks);
+            resource->view = 0;
         }
 
-        if (resource->Memory) {
-            vkFreeMemory(device, resource->Memory, context->AllocationCallbacks);
-            resource->Memory = 0;
+        if (resource->memory) {
+            vkFreeMemory(device, resource->memory, context->allocation_callbacks);
+            resource->memory = 0;
         }
 
-        if (resource->Image) {
-            vkDestroyImage(device, resource->Image, context->AllocationCallbacks);
-            resource->Image = 0;
+        if (resource->image) {
+            vkDestroyImage(device, resource->image, context->allocation_callbacks);
+            resource->image = 0;
         }
     });
 
     state->texture_sampler_pool.Cleanup([](VulkanTextureSampler* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
-        vkDestroySampler(device, resource->Sampler, context->AllocationCallbacks);
-        resource->Sampler = 0;
+        VkDevice       device = context->logical_device.handle;
+        vkDestroySampler(device, resource->sampler, context->allocation_callbacks);
+        resource->sampler = 0;
     });
 
     state->buffer_pool.Cleanup([](VulkanBuffer* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
+        VkDevice       device = context->logical_device.handle;
 
-        vkFreeMemory(device, resource->Memory, context->AllocationCallbacks);
-        vkDestroyBuffer(device, resource->Handle, context->AllocationCallbacks);
+        vkFreeMemory(device, resource->memory, context->allocation_callbacks);
+        vkDestroyBuffer(device, resource->handle, context->allocation_callbacks);
 
-        resource->Memory = 0;
-        resource->Handle = 0;
+        resource->memory = 0;
+        resource->handle = 0;
     });
 
     state->cmd_buffer_pool.Cleanup([](VulkanCommandBuffer* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
-        VkCommandPool cmd_pool = resource->Pool;
+        VkDevice       device = context->logical_device.handle;
+        VkCommandPool  cmd_pool = resource->pool;
 
-        vkFreeCommandBuffers(device, cmd_pool, 1, &resource->Resource);
-        resource->Resource = 0;
-        resource->State = VULKAN_COMMAND_BUFFER_STATE_NOT_ALLOCATED;
+        vkFreeCommandBuffers(device, cmd_pool, 1, &resource->resource);
+        resource->resource = 0;
+        resource->state = VULKAN_COMMAND_BUFFER_STATE_NOT_ALLOCATED;
     });
 
     state->cmd_pool_pool.Cleanup([](VulkanCommandPool* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
+        VkDevice       device = context->logical_device.handle;
 
-        vkDestroyCommandPool(device, resource->Resource, context->AllocationCallbacks);
-        resource->Resource = 0;
+        vkDestroyCommandPool(device, resource->resource, context->allocation_callbacks);
+        resource->resource = 0;
     });
 
     state->bind_group_pool.Cleanup([](VulkanBindGroup* resource) {
         VulkanContext* context = VulkanRendererBackend::Context();
-        VkDevice device = context->LogicalDevice.Handle;
+        VkDevice       device = context->logical_device.handle;
 
-        vkDestroyDescriptorSetLayout(device, resource->layout, context->AllocationCallbacks);
+        vkDestroyDescriptorSetLayout(device, resource->layout, context->allocation_callbacks);
         resource->layout = 0;
         resource->set = 0;
     });
@@ -1005,7 +1005,7 @@ u32 VulkanResourceManagerApi::GetActiveSamplers(VkSampler* out_samplers, u32 max
     u32 count = 0;
     state->texture_sampler_pool.ForEach([&](u16 index, VulkanTextureSampler* sampler, TextureSampler* metadata) {
         if (count < max_count) {
-            out_samplers[index] = sampler->Sampler;
+            out_samplers[index] = sampler->sampler;
             count++;
         }
     });
