@@ -256,7 +256,7 @@ static u64 MacDerInteger(const u8* number, u8* out) {
         out[at++] = 0;
     }
 
-    memcpy(out + at, number + start, 32 - start);
+    MemCpy(out + at, number + start, 32 - start);
 
     return 2 + length;
 }
@@ -265,7 +265,7 @@ bool Platform::VerifyEcdsaP256(const u8* public_key, const u8* digest, const u8*
     // Security.framework takes the key as X9.63 (0x04, x, y) and the signature DER-encoded
     u8 key_bytes[65];
     key_bytes[0] = 0x04;
-    memcpy(key_bytes + 1, public_key, 64);
+    MemCpy(key_bytes + 1, public_key, 64);
 
     u8 integers[70];
     u64 integers_length = MacDerInteger(signature, integers);
@@ -273,7 +273,7 @@ bool Platform::VerifyEcdsaP256(const u8* public_key, const u8* digest, const u8*
     u8 der[72];
     der[0] = 0x30;
     der[1] = (u8)integers_length;
-    memcpy(der + 2, integers, integers_length);
+    MemCpy(der + 2, integers, integers_length);
 
     bool valid = false;
     @autoreleasepool {
@@ -361,7 +361,7 @@ const char* Platform::GetEnv(const char* key) {
 
 String8 Platform::ExecutablePath(ArenaAllocator* arena) {
     char path[PATH_MAX];
-    uint32_t size = sizeof(path);
+    u32 size = sizeof(path);
     if (_NSGetExecutablePath(path, &size) != 0) {
         return String8{};
     }
@@ -511,7 +511,7 @@ static void CrashReportDirectory(char* out, u64 capacity) {
     }
 
     char path[PATH_MAX];
-    uint32_t size = sizeof(path);
+    u32 size = sizeof(path);
     if (_NSGetExecutablePath(path, &size) != 0) {
         path[0] = 0;
     }
