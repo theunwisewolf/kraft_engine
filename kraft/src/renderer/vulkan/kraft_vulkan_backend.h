@@ -23,6 +23,7 @@ struct RenderSurface;
 struct Buffer;
 struct GPUDevice;
 struct GeometryDescription;
+struct FrameCapture;
 
 template<typename T>
 struct Handle;
@@ -33,7 +34,7 @@ struct VulkanRendererBackend
     static bool Shutdown();
     static int  PrepareFrame();
     static bool BeginFrame();
-    static bool EndFrame();
+    static bool EndFrame(FrameCapture* capture);
     static void OnResize(i32 width, i32 height);
 
     static void CreateRenderPipeline(Shader* shader);

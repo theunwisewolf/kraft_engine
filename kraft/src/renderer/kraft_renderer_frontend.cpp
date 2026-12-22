@@ -222,6 +222,11 @@ struct RendererFrontendPrivate
     // Per-frame dynamic geometry
     DynamicGeometryAllocator dynamic_vertex_buffer_allocator[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
     DynamicGeometryAllocator dynamic_index_buffer_allocator[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
+
+    // Whether CaptureNextFrame asked for a frame, and whether EndMainRenderpass has shown it since
+    bool         capture_asked;
+    bool         capture_drawn;
+    FrameCapture capture;
 } renderer_data_internal;
 
 static inline u64 MakeSortKey(u16 render_queue, u16 pipeline_id, u16 material_idx, u16 sequence) {
@@ -460,8 +465,48 @@ void RendererFrontend::BeginMainRenderpass() {
 void RendererFrontend::EndMainRenderpass() {
     RendererFrameStats& frame_stats = CurrentFrameStats();
     KRAFT_TIMING_STATS_BEGIN(end_main_renderpass_timer);
-    renderer_data_internal.backend->EndFrame();
+    FrameCapture* capture = renderer_data_internal.capture_asked && !renderer_data_internal.capture_drawn ? &renderer_data_internal.capture : nullptr;
+    renderer_data_internal.backend->EndFrame(capture);
+    if (capture) {
+        renderer_data_internal.capture_drawn = true;
+    }
+
     KRAFT_TIMING_STATS_ACCUM2(end_main_renderpass_timer, frame_stats.total_ms, frame_stats.end_main_renderpass_ms);
+}
+
+static void FreeCapture() {
+    FrameCapture* capture = &renderer_data_internal.capture;
+    if (capture->pixels) {
+        Free(capture->pixels, (u64)capture->width * capture->height * 4, MEMORY_TAG_RENDERER);
+    }
+
+    *capture = {};
+}
+
+void RendererFrontend::CaptureNextFrame() {
+    FreeCapture();
+    renderer_data_internal.capture_asked = true;
+    renderer_data_internal.capture_drawn = false;
+}
+
+RendererCaptureStatus RendererFrontend::TakeCapture(u8** out_pixels, u32* out_width, u32* out_height) {
+    if (!renderer_data_internal.capture_asked) {
+        return RENDERER_CAPTURE_FAILED;
+    }
+
+    if (!renderer_data_internal.capture_drawn) {
+        return RENDERER_CAPTURE_WAITING;
+    }
+
+    renderer_data_internal.capture_asked = false;
+    if (!renderer_data_internal.capture.pixels) {
+        return RENDERER_CAPTURE_FAILED;
+    }
+
+    *out_pixels = renderer_data_internal.capture.pixels;
+    *out_width = renderer_data_internal.capture.width;
+    *out_height = renderer_data_internal.capture.height;
+    return RENDERER_CAPTURE_TAKEN;
 }
 
 //
@@ -1018,6 +1063,7 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
 }
 
 void DestroyRendererFrontend(RendererFrontend* instance) {
+    FreeCapture();
     renderer_data_internal.backend->Shutdown();
     MemZero(renderer_data_internal.backend, sizeof(RendererBackend));
 

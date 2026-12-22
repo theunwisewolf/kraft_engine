@@ -213,6 +213,8 @@ struct VulkanSwapchain
     VkSurfaceFormatKHR image_format;
     VkImage            images[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
     VkImageView        image_views[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
+    // The images can be copied from, so frames can be read back; see RendererOptions::allow_frame_capture
+    bool               capturable;
     u8                 current_frame;
     u8                 max_frames_in_flight;
     u32                image_count;
@@ -1447,6 +1449,14 @@ void VulkanCreateSwapchain(VulkanContext* context, u32 width, u32 height, bool e
     swapchain_create_info.imageArrayLayers = 1;
     swapchain_create_info.minImageCount = context->swapchain.image_count;
     swapchain_create_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+
+    // Frames are read back as 4 bytes a pixel, so only those formats can be captured
+    VkFormat format = context->swapchain.image_format.format;
+    bool     readable_format = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB || format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
+    context->swapchain.capturable = context->options->allow_frame_capture && readable_format && (info.surface_capabilities.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT);
+    if (context->swapchain.capturable) {
+        swapchain_create_info.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    }
     swapchain_create_info.preTransform = info.surface_capabilities.currentTransform;
     swapchain_create_info.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     swapchain_create_info.presentMode = present_mode;
@@ -2846,7 +2856,78 @@ bool VulkanRendererBackend::BeginFrame() {
     return true;
 }
 
-bool VulkanRendererBackend::EndFrame() {
+// Records a copy of the current swapchain image, which must be in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, into `buffer`
+// The image goes back to that layout after, and the copy is made visible to the host
+static void RecordFrameCapture(VulkanCommandBuffer* cmd_buffer, VkBuffer buffer) {
+    VkImage image = g_context.swapchain.images[g_context.current_swapchain_image_index];
+    ImageBarrier(
+        image,
+        0,
+        {
+            .src_stage_mask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+            .dst_stage_mask = VK_PIPELINE_STAGE_2_COPY_BIT,
+            .src_access_mask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+            .dst_access_mask = VK_ACCESS_2_TRANSFER_READ_BIT,
+            .old_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .new_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .base_mip_level = 0,
+            .level_count = VK_REMAINING_MIP_LEVELS,
+        }
+    );
+
+    VkBufferImageCopy region = {};
+    region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    region.imageSubresource.layerCount = 1;
+    region.imageExtent = {g_context.framebuffer_width, g_context.framebuffer_height, 1};
+    vkCmdCopyImageToBuffer(cmd_buffer->resource, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
+
+    ImageBarrier(
+        image,
+        0,
+        {
+            .src_stage_mask = VK_PIPELINE_STAGE_2_COPY_BIT,
+            .dst_stage_mask = VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT,
+            .src_access_mask = VK_ACCESS_2_TRANSFER_READ_BIT,
+            .dst_access_mask = 0,
+            .old_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            .new_layout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+            .aspect_mask = VK_IMAGE_ASPECT_COLOR_BIT,
+            .base_mip_level = 0,
+            .level_count = VK_REMAINING_MIP_LEVELS,
+        }
+    );
+
+    VkMemoryBarrier2 to_host = {VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    to_host.srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT;
+    to_host.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    to_host.dstStageMask = VK_PIPELINE_STAGE_2_HOST_BIT;
+    to_host.dstAccessMask = VK_ACCESS_2_HOST_READ_BIT;
+    VkDependencyInfo dependency_info = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dependency_info.memoryBarrierCount = 1;
+    dependency_info.pMemoryBarriers = &to_host;
+    vkCmdPipelineBarrier2(cmd_buffer->resource, &dependency_info);
+}
+
+// Copies a frame read back by RecordFrameCapture into `capture`, as RGBA with alpha 255
+static void CopyFrameCapture(const u8* rows, u32 width, u32 height, FrameCapture* capture) {
+    VkFormat format = g_context.swapchain.image_format.format;
+    bool     bgra = format == VK_FORMAT_B8G8R8A8_UNORM || format == VK_FORMAT_B8G8R8A8_SRGB;
+    u32      red = bgra ? 2 : 0;
+    u32      blue = bgra ? 0 : 2;
+
+    capture->pixels = (u8*)Malloc((u64)width * height * 4, MEMORY_TAG_RENDERER);
+    capture->width = width;
+    capture->height = height;
+    for (u64 i = 0; i < (u64)width * height; i++) {
+        capture->pixels[i * 4 + 0] = rows[i * 4 + red];
+        capture->pixels[i * 4 + 1] = rows[i * 4 + 1];
+        capture->pixels[i * 4 + 2] = rows[i * 4 + blue];
+        capture->pixels[i * 4 + 3] = 255;
+    }
+}
+
+bool VulkanRendererBackend::EndFrame(FrameCapture* capture) {
     VulkanCommandBuffer* gpu_cmd_buffer = VulkanResourceManagerApi::GetCommandBuffer(g_context.active_command_buffer);
 
 #if KRAFT_ENABLE_VK_DYNAMIC_RENDERING
@@ -2872,6 +2953,24 @@ bool VulkanRendererBackend::EndFrame() {
     VulkanEndRenderPass(gpu_cmd_buffer, &g_context.main_render_pass);
 #endif
 
+    // Both ways of rendering leave the swapchain image in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR here
+    Handle<Buffer> capture_buffer = Handle<Buffer>::Invalid();
+    u32            capture_width = g_context.framebuffer_width;
+    u32            capture_height = g_context.framebuffer_height;
+    if (capture && !g_context.swapchain.capturable) {
+        KWARN("The frame can't be captured; set RendererOptions::allow_frame_capture");
+    } else if (capture) {
+        capture_buffer = g_resource_manager->CreateBuffer({
+            .DebugName = "FrameCapture",
+            .Size = (u64)capture_width * capture_height * 4,
+            .UsageFlags = BUFFER_USAGE_FLAGS_TRANSFER_DST,
+            .MemoryPropertyFlags = MEMORY_PROPERTY_FLAGS_HOST_VISIBLE | MEMORY_PROPERTY_FLAGS_HOST_COHERENT,
+            .MapMemory = true,
+        });
+
+        RecordFrameCapture(gpu_cmd_buffer, VulkanResourceManagerApi::GetBuffer(capture_buffer)->handle);
+    }
+
     VulkanEndCommandBuffer(gpu_cmd_buffer);
 
     VkPipelineStageFlags wait_stage_mask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -2884,7 +2983,8 @@ bool VulkanRendererBackend::EndFrame() {
     submit_info.pSignalSemaphores = &g_context.render_complete_semaphores[g_context.current_swapchain_image_index];
     submit_info.pWaitDstStageMask = &wait_stage_mask;
 
-    KRAFT_VK_CHECK(vkQueueSubmit(g_context.logical_device.graphics_queue, 1, &submit_info, g_context.in_flight_image_to_fence_map[g_context.swapchain.current_frame]->handle));
+    VulkanFence* frame_fence = g_context.in_flight_image_to_fence_map[g_context.swapchain.current_frame];
+    KRAFT_VK_CHECK(vkQueueSubmit(g_context.logical_device.graphics_queue, 1, &submit_info, frame_fence->handle));
 
     VulkanSetCommandBufferSubmitted(gpu_cmd_buffer);
 
@@ -2905,6 +3005,17 @@ bool VulkanRendererBackend::EndFrame() {
         VulkanRecreateSwapchain(&g_context);
     } else {
         KERROR("[VulkanPresentSwapchain]: Presentation failed!");
+    }
+
+    if (!capture_buffer.IsInvalid()) {
+        // PrepareFrame resets the fence later; waiting doesn't
+        if (VulkanWaitForFence(&g_context, frame_fence, UINT64_MAX)) {
+            CopyFrameCapture(g_resource_manager->GetBufferData(capture_buffer), capture_width, capture_height, capture);
+        } else {
+            KERROR("[VulkanRendererBackend::EndFrame]: Waiting for the captured frame failed");
+        }
+
+        g_resource_manager->DestroyBuffer(capture_buffer);
     }
 
     g_backend_state.buffers_to_submit_num = 0;

@@ -164,8 +164,8 @@ struct Renderable
     // Optional: override the global static vertex/index buffers.
     // Set these when submitting dynamic geometry (e.g. text, particles).
     // When invalid (default), Submit uses the global static SSBO/index buffer.
-    Handle<Buffer> VertexBuffer;
-    Handle<Buffer> IndexBuffer;
+    Handle<Buffer>    VertexBuffer;
+    Handle<Buffer>    IndexBuffer;
 };
 
 // Returned by RendererFrontend::AllocateDynamicGeometry.
@@ -202,13 +202,24 @@ struct DeviceInfoT
 {
 };
 
+// A frame read back from the GPU
+// pixels is RGBA with alpha 255, the top row first, width * height * 4 bytes, from Malloc under MEMORY_TAG_RENDERER
+struct FrameCapture
+{
+    u8* pixels;
+    u32 width;
+    u32 height;
+};
+
 struct RendererBackend
 {
     bool (*Init)(ArenaAllocator* Arena, RendererOptions* Config);
     bool (*Shutdown)();
     int (*PrepareFrame)();
     bool (*BeginFrame)();
-    bool (*EndFrame)();
+    // Ends the main render pass, submits the frame and shows it
+    // When capture isn't null, the frame is also read back into it; capture->pixels stays null when that fails
+    bool (*EndFrame)(FrameCapture* capture);
     void (*OnResize)(int width, int height);
 
     // Shader
@@ -1062,8 +1073,8 @@ struct RenderSurface
     Handle<RenderPass> render_pass;
 #endif
 
-    Handle<Texture> color_pass;
-    Handle<Texture> depth_pass;
+    Handle<Texture>        color_pass;
+    Handle<Texture>        depth_pass;
     // Sampler to use for sampling color and depth textures
     Handle<TextureSampler> texture_sampler;
     Handle<Buffer>         global_ubo;

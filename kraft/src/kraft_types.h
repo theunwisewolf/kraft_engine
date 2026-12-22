@@ -45,6 +45,9 @@ struct RendererOptions
     // A file in which the Vulkan backend remembers the driver of the chosen GPU, so later starts load only that driver
     // Without it, every installed driver is loaded at each start
     String8             gpu_driver_hint_path = {};
+    // Lets RendererFrontend::CaptureNextFrame read frames back
+    // It makes the swapchain's images copyable, which some drivers handle less efficiently
+    bool                allow_frame_capture = false;
 };
 
 #endif

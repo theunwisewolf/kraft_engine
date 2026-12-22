@@ -15,6 +15,9 @@
 
 #include <time.h>
 
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include <stb/stb_image_write.h>
+
 using namespace kraft;
 
 #include "imgui/imgui_renderer.h"
@@ -490,6 +493,15 @@ int main(int argc, char** argv) {
     };
     CreateEngine(&config);
 
+    // --screenshot <path> saves one frame as a PNG at path, then quits
+    String8            screenshot_path = {};
+    const String8Array args = Engine::GetCommandLineArgs();
+    for (u64 i = 1; i + 1 < args.count; i++) {
+        if (StringEqual(args.ptr[i], S("--screenshot"))) {
+            screenshot_path = args.ptr[i + 1];
+        }
+    }
+
     EventSystem::Listen(EVENT_TYPE_WINDOW_RESIZE, game_state, OnWindowResize);
     EventSystem::Listen(EVENT_TYPE_KEY_UP, game_state, OnKeyPress);
 
@@ -498,6 +510,7 @@ int main(int argc, char** argv) {
     auto renderer = CreateRenderer({
         .backend = RENDERER_BACKEND_TYPE_VULKAN,
         .material_buffer_size = 32,
+        .allow_frame_capture = screenshot_path.count > 0,
     });
 
     if (!renderer) {
@@ -774,6 +787,7 @@ int main(int argc, char** argv) {
     };
 
     bool play_selected = true;
+    u32  screenshot_frame_count = 0;
 
     srand(time(NULL));
     while (Engine::running) {
@@ -1067,6 +1081,32 @@ int main(int argc, char** argv) {
             KRAFT_TIMING_STATS_BEGIN(renderer_end_main_renderpass_timer);
             g_Renderer->EndMainRenderpass();
             KRAFT_TIMING_STATS_ACCUM(renderer_end_main_renderpass_timer, app_frame_stats.renderer_end_main_renderpass_ms);
+
+            // With --screenshot, the frame after the 60th is captured, once the animations are under way
+            if (screenshot_path.count > 0) {
+                screenshot_frame_count++;
+                if (screenshot_frame_count == 60) {
+                    g_Renderer->CaptureNextFrame();
+                } else if (screenshot_frame_count > 60) {
+                    u8*                   pixels = nullptr;
+                    u32                   width = 0;
+                    u32                   height = 0;
+                    r::RendererCaptureStatus status = g_Renderer->TakeCapture(&pixels, &width, &height);
+                    if (status == r::RENDERER_CAPTURE_TAKEN) {
+                        String8 path = StringCopy(scratch.arena, screenshot_path);
+                        if (stbi_write_png((const char*)path.ptr, (int)width, (int)height, 4, pixels, (int)width * 4)) {
+                            KINFO("Saved a %ux%u screenshot to %S", width, height, path);
+                        } else {
+                            KERROR("Couldn't write the screenshot to %S", path);
+                        }
+
+                        Engine::running = false;
+                    } else if (status == r::RENDERER_CAPTURE_FAILED) {
+                        KERROR("The screenshot couldn't be captured");
+                        Engine::running = false;
+                    }
+                }
+            }
 
             KRAFT_TIMING_STATS_BEGIN(imgui_platform_windows_timer);
             app_state.imgui_renderer.EndFrameUpdatePlatformWindows();

@@ -30,16 +30,18 @@ struct GPUDevice;
 
 template <typename T> struct Handle;
 
-struct SpriteBatch {
+struct SpriteBatch
+{
     Vertex2D* vertices;
-    u32* indices;
+    u32*      indices;
     Geometry* geometry;
     Material* material;
-    u16 quad_count;
-    u16 max_quad_count;
+    u16       quad_count;
+    u16       max_quad_count;
 };
 
-struct RendererUploadStats {
+struct RendererUploadStats
+{
     f64 total_ms = 0.0;
     u32 call_count = 0;
     u32 block_count = 0;
@@ -48,29 +50,32 @@ struct RendererUploadStats {
     u64 bytes_used = 0;
 };
 
-struct RendererDynamicGeometryStats {
-    f64 allocation_total_ms = 0.0;
-    f64 upload_total_ms = 0.0;
-    u32 allocation_count = 0;
-    u64 vertex_bytes_requested = 0;
-    u64 index_bytes_requested = 0;
+struct RendererDynamicGeometryStats
+{
+    f64                 allocation_total_ms = 0.0;
+    f64                 upload_total_ms = 0.0;
+    u32                 allocation_count = 0;
+    u64                 vertex_bytes_requested = 0;
+    u64                 index_bytes_requested = 0;
     RendererUploadStats vertex_upload;
     RendererUploadStats index_upload;
 };
 
-struct RendererPrepareFrameStats {
-    f64 total_ms = 0.0;
-    f64 resource_end_frame_ms = 0.0;
-    f64 backend_prepare_frame_ms = 0.0;
-    f64 material_stage_memcpy_ms = 0.0;
-    f64 material_upload_ms = 0.0;
-    f64 texture_update_ms = 0.0;
-    f64 allocator_reset_ms = 0.0;
-    u32 dirty_texture_count = 0;
+struct RendererPrepareFrameStats
+{
+    f64  total_ms = 0.0;
+    f64  resource_end_frame_ms = 0.0;
+    f64  backend_prepare_frame_ms = 0.0;
+    f64  material_stage_memcpy_ms = 0.0;
+    f64  material_upload_ms = 0.0;
+    f64  texture_update_ms = 0.0;
+    f64  allocator_reset_ms = 0.0;
+    u32  dirty_texture_count = 0;
     bool materials_uploaded = false;
 };
 
-struct RendererSurfaceStats {
+struct RendererSurfaceStats
+{
     f64 begin_total_ms = 0.0;
     f64 submit_total_ms = 0.0;
     f64 end_total_ms = 0.0;
@@ -96,7 +101,8 @@ struct RendererSurfaceStats {
     u32 local_properties_count = 0;
 };
 
-struct RendererSlugTextStats {
+struct RendererSlugTextStats
+{
     f64 total_ms = 0.0;
     f64 build_geometry_ms = 0.0;
     f64 glyph_resolve_ms = 0.0;
@@ -113,28 +119,38 @@ struct RendererSlugTextStats {
     u64 index_bytes_generated = 0;
 };
 
-struct RendererFrameStats {
-    u64 frame_id = 0;
-    f64 total_ms = 0.0;
-    f64 prepare_frame_ms = 0.0;
-    f64 begin_main_renderpass_ms = 0.0;
-    f64 end_main_renderpass_ms = 0.0;
-    RendererPrepareFrameStats prepare_frame;
+struct RendererFrameStats
+{
+    u64                          frame_id = 0;
+    f64                          total_ms = 0.0;
+    f64                          prepare_frame_ms = 0.0;
+    f64                          begin_main_renderpass_ms = 0.0;
+    f64                          end_main_renderpass_ms = 0.0;
+    RendererPrepareFrameStats    prepare_frame;
     RendererDynamicGeometryStats dynamic_geometry;
-    RendererSurfaceStats surfaces;
-    RendererSlugTextStats slug_text;
+    RendererSurfaceStats         surfaces;
+    RendererSlugTextStats        slug_text;
 };
 
-struct RendererStats {
+struct RendererStats
+{
     RendererFrameStats current_frame;
     RendererFrameStats last_completed_frame;
 };
 
-struct RendererFrontend {
+enum RendererCaptureStatus
+{
+    RENDERER_CAPTURE_WAITING,
+    RENDERER_CAPTURE_TAKEN,
+    RENDERER_CAPTURE_FAILED,
+};
+
+struct RendererFrontend
+{
     struct RendererOptions* Settings;
-    kraft::Camera* Camera = nullptr;
-    RendererStats Stats;
-    u64 StatsFrameCounter = 0;
+    kraft::Camera*          Camera = nullptr;
+    RendererStats           Stats;
+    u64                     StatsFrameCounter = 0;
 
     void Init();
     void DrawSingle(Shader* shader, GlobalShaderData* global_ubo, u32 geometry_id);
@@ -142,8 +158,16 @@ struct RendererFrontend {
     void PrepareFrame();
 
     RenderSurface* GetMainSurface();
-    void BeginMainRenderpass();
-    void EndMainRenderpass();
+    void           BeginMainRenderpass();
+    void           EndMainRenderpass();
+
+    // Asks for the pixels of the next frame EndMainRenderpass shows; needs RendererOptions::allow_frame_capture
+    // That EndMainRenderpass then waits for the GPU to finish the frame, so it doesn't overlap the next one
+    void                  CaptureNextFrame();
+    // Hands over the frame CaptureNextFrame asked for, once EndMainRenderpass has shown it
+    // The pixels are RGBA with alpha 255, the top row first, *out_width * *out_height * 4 bytes
+    // They stay valid until the next CaptureNextFrame, or until the renderer is destroyed
+    RendererCaptureStatus TakeCapture(u8** out_pixels, u32* out_width, u32* out_height);
 
     // API
     void CreateRenderPipeline(Shader* shader);
@@ -169,21 +193,21 @@ struct RendererFrontend {
     Geometry* CreatePlaneGeometry(f32 uv_scale = 1.0f);
 
     const RendererStats& GetStats() const;
-    void RecordSlugTextStats(const RendererSlugTextStats& stats);
+    void                 RecordSlugTextStats(const RendererSlugTextStats& stats);
 };
 
 RendererFrontend* CreateRendererFrontend(const RendererOptions* options);
-void DestroyRendererFrontend(RendererFrontend* instance);
+void              DestroyRendererFrontend(RendererFrontend* instance);
 
 SpriteBatch* CreateSpriteBatch(ArenaAllocator* arena, u16 batch_size);
-void BeginSpriteBatch(SpriteBatch* batch, Material* material);
-bool DrawQuad(SpriteBatch* batch, vec2 position, vec2 size, vec2 uv_min, vec2 uv_max, vec4 color);
-bool DrawQuad(SpriteBatch* batch, vec2 p0, vec2 p1, vec2 p2, vec2 p3, vec2 uv_min, vec2 uv_max, vec4 color);
-void EndSpriteBatch(SpriteBatch* batch);
+void         BeginSpriteBatch(SpriteBatch* batch, Material* material);
+bool         DrawQuad(SpriteBatch* batch, vec2 position, vec2 size, vec2 uv_min, vec2 uv_max, vec4 color);
+bool         DrawQuad(SpriteBatch* batch, vec2 p0, vec2 p1, vec2 p2, vec2 p3, vec2 uv_min, vec2 uv_max, vec4 color);
+void         EndSpriteBatch(SpriteBatch* batch);
 
 } // namespace r
 
 extern r::RendererFrontend* g_Renderer;
-extern r::GPUDevice* g_Device;
+extern r::GPUDevice*        g_Device;
 
 } // namespace kraft
