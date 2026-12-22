@@ -4207,7 +4207,10 @@ STBTT_DEF void stbtt_MakeGlyphBitmapSubpixelPrefilter(const stbtt_fontinfo *info
 // rects array must be big enough to accommodate all characters in the given ranges
 STBTT_DEF int stbtt_PackFontRangesRenderIntoRects(stbtt_pack_context *spc, const stbtt_fontinfo *info, stbtt_pack_range *ranges, int num_ranges, stbrp_rect *rects)
 {
-   int i,j,k, missing_glyph = -1, return_value = 1;
+   int i,j,k, return_value = 1;
+   // kraft: where the first glyph the font lacks was put. Upstream keeps its index within its own range and uses
+   // that index on whichever range comes later, which reads past the end of a shorter one.
+   stbtt_packedchar *missing_glyph = NULL;
 
    // save current values
    int old_h_over = spc->h_oversample;
@@ -4274,11 +4277,11 @@ STBTT_DEF int stbtt_PackFontRangesRenderIntoRects(stbtt_pack_context *spc, const
             bc->yoff2    =                (y0 + r->h) * recip_v + sub_y;
 
             if (glyph == 0)
-               missing_glyph = j;
+               missing_glyph = bc;
          } else if (spc->skip_missing) {
             return_value = 0;
-         } else if (r->was_packed && r->w == 0 && r->h == 0 && missing_glyph >= 0) {
-            ranges[i].chardata_for_range[j] = ranges[i].chardata_for_range[missing_glyph];
+         } else if (r->was_packed && r->w == 0 && r->h == 0 && missing_glyph != NULL) {
+            ranges[i].chardata_for_range[j] = *missing_glyph;
          } else {
             return_value = 0; // if any fail, report failure
          }
