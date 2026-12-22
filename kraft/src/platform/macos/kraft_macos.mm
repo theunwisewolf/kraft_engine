@@ -833,9 +833,9 @@ namespace kraft {
 
 static KraftLinkHandler* g_link_handler;
 
-Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
+Window* Platform::CreatePlatformWindow(const WindowOptions* opts) {
     Window* window = (Window*)Malloc(sizeof(Window), false);
-    if (window->Init(Opts) != 0) {
+    if (window->Init(opts) != 0) {
         Free(window);
         return nullptr;
     }
@@ -848,7 +848,7 @@ Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
         [[NSAppleEventManager sharedAppleEventManager] setEventHandler:g_link_handler andSelector:@selector(openLink:withReply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
     }
 
-    if (Opts->Primary) {
+    if (opts->Primary) {
         State->PrimaryWindow = window;
     }
 

@@ -332,11 +332,11 @@ i32 ShaderSystem::FindVariantIndex(const Shader* shader, String8 variant_name) {
     return -1;
 }
 
-Shader* ShaderSystem::Bind(Shader* Shader) {
+Shader* ShaderSystem::Bind(Shader* shader) {
     // Resolve variant index
     u32 variant_index = 0;
     if (shader_system_state->active_variant_name.count > 0) {
-        i32 idx = FindVariantIndex(Shader, shader_system_state->active_variant_name);
+        i32 idx = FindVariantIndex(shader, shader_system_state->active_variant_name);
         if (idx < 0) {
             // Shader doesn't have the requested variant - skip
             return nullptr;
@@ -345,12 +345,12 @@ Shader* ShaderSystem::Bind(Shader* Shader) {
         variant_index = (u32)idx;
     }
 
-    g_Renderer->UseShader(Shader, variant_index);
+    g_Renderer->UseShader(shader, variant_index);
 
-    shader_system_state->current_shader_id = Shader->ID;
-    shader_system_state->current_shader = Shader;
+    shader_system_state->current_shader_id = shader->ID;
+    shader_system_state->current_shader = shader;
 
-    return Shader;
+    return shader;
 }
 
 Shader* ShaderSystem::BindByID(u32 id) {
@@ -375,24 +375,24 @@ bool ShaderSystem::GetUniform(const Shader* shader, String8 name, ShaderUniform*
     return GetUniformByIndex(shader, it->second, uniform);
 }
 
-bool ShaderSystem::GetUniformByIndex(const Shader* Shader, u32 Index, ShaderUniform* Uniform) {
-    KASSERT(Index < Shader->UniformCache.Length);
-    if (Index >= Shader->UniformCache.Length)
+bool ShaderSystem::GetUniformByIndex(const Shader* shader, u32 index, ShaderUniform* uniform) {
+    KASSERT(index < shader->UniformCache.Length);
+    if (index >= shader->UniformCache.Length)
         return false;
 
-    *Uniform = Shader->UniformCache[Index];
+    *uniform = shader->UniformCache[index];
     return true;
 }
 
-template <> bool ShaderSystem::SetUniform(String8 name, kraft::BufferView Value, bool Invalidate) {
-    return ShaderSystem::SetUniform(name, (void*)Value.Memory, Invalidate);
+template <> bool ShaderSystem::SetUniform(String8 name, kraft::BufferView value, bool invalidate) {
+    return ShaderSystem::SetUniform(name, (void*)value.Memory, invalidate);
 }
 
-template <> bool ShaderSystem::SetUniformByIndex(u32 Index, kraft::BufferView Value, bool Invalidate) {
-    return ShaderSystem::SetUniformByIndex(Index, (void*)Value.Memory, Invalidate);
+template <> bool ShaderSystem::SetUniformByIndex(u32 index, kraft::BufferView value, bool invalidate) {
+    return ShaderSystem::SetUniformByIndex(index, (void*)value.Memory, invalidate);
 }
 
-bool ShaderSystem::SetUniform(String8 name, void* Value, bool Invalidate) {
+bool ShaderSystem::SetUniform(String8 name, void* value, bool invalidate) {
     if (shader_system_state->current_shader_id == KRAFT_INVALID_ID) {
         KWARN("[SetUniform]: No shader is currently bound");
         return false;
@@ -404,11 +404,11 @@ bool ShaderSystem::SetUniform(String8 name, void* Value, bool Invalidate) {
         return false;
     }
 
-    return SetUniformByIndex(it->second, Value, Invalidate);
+    return SetUniformByIndex(it->second, value, invalidate);
 }
 
-bool ShaderSystem::SetUniformByIndex(u32 Index, void* Value, bool Invalidate) {
-    KASSERT(Index < shader_system_state->current_shader->UniformCache.Length);
+bool ShaderSystem::SetUniformByIndex(u32 index, void* value, bool invalidate) {
+    KASSERT(index < shader_system_state->current_shader->UniformCache.Length);
 
     return true;
 }

@@ -953,10 +953,10 @@ void VulkanRendererBackend::CreateRenderPipeline(Shader* shader) {
     ScratchEnd(scratch);
 }
 
-void VulkanRendererBackend::DestroyRenderPipeline(Shader* Shader) {
-    if (Shader->RendererData) {
+void VulkanRendererBackend::DestroyRenderPipeline(Shader* shader) {
+    if (shader->RendererData) {
         vkDeviceWaitIdle(s_Context.LogicalDevice.Handle);
-        VulkanShader* VulkanShaderData = (VulkanShader*)Shader->RendererData;
+        VulkanShader* VulkanShaderData = (VulkanShader*)shader->RendererData;
 
         for (u32 i = 0; i < VulkanShaderData->PipelineCount; i++) {
             vkDestroyPipeline(s_Context.LogicalDevice.Handle, VulkanShaderData->Pipelines[i], s_Context.AllocationCallbacks);
@@ -965,13 +965,13 @@ void VulkanRendererBackend::DestroyRenderPipeline(Shader* Shader) {
         vkDestroyPipelineLayout(s_Context.LogicalDevice.Handle, VulkanShaderData->PipelineLayout, s_Context.AllocationCallbacks);
 
         Free(VulkanShaderData->Pipelines, sizeof(VkPipeline) * VulkanShaderData->PipelineCount, MEMORY_TAG_RENDERER);
-        Free(Shader->RendererData, sizeof(VulkanShader), MEMORY_TAG_RENDERER);
-        Shader->RendererData = 0;
+        Free(shader->RendererData, sizeof(VulkanShader), MEMORY_TAG_RENDERER);
+        shader->RendererData = 0;
     }
 }
 
-void VulkanRendererBackend::UseShader(const Shader* Shader, u32 variant_index) {
-    VulkanShader* VulkanShaderData = (VulkanShader*)Shader->RendererData;
+void VulkanRendererBackend::UseShader(const Shader* shader, u32 variant_index) {
+    VulkanShader* VulkanShaderData = (VulkanShader*)shader->RendererData;
     KASSERT(variant_index < VulkanShaderData->PipelineCount);
     VkPipeline Pipeline = VulkanShaderData->Pipelines[variant_index];
     VulkanCommandBuffer* GPUCmdBuffer = VulkanResourceManagerApi::GetCommandBuffer(s_Context.ActiveCommandBuffer);
@@ -1403,12 +1403,12 @@ DebugUtilsMessenger(VkDebugUtilsMessageSeverityFlagBitsEXT messageSeverity, VkDe
     return VK_FALSE;
 }
 
-static void SetObjectName(u64 Object, VkObjectType ObjectType, const char* Name) {
+static void SetObjectName(u64 object, VkObjectType object_type, const char* name) {
     VkDebugUtilsObjectNameInfoEXT NameInfo = {};
     NameInfo.sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_OBJECT_NAME_INFO_EXT;
-    NameInfo.objectType = ObjectType;
-    NameInfo.objectHandle = Object;
-    NameInfo.pObjectName = Name;
+    NameInfo.objectType = object_type;
+    NameInfo.objectHandle = object;
+    NameInfo.pObjectName = name;
     vkSetDebugUtilsObjectNameEXT(s_Context.LogicalDevice.Handle, &NameInfo);
 }
 #endif

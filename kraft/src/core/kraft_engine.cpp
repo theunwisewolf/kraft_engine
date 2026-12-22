@@ -30,7 +30,7 @@ static void BeginTickStatsFrame() {
 }
 
 #if defined(KRAFT_GUI_APP)
-static bool WindowResizeListener(EventType Type, void* Sender, void* Listener, EventData event_data) {
+static bool WindowResizeListener(EventType type, void* sender, void* listener, EventData event_data) {
     EventDataResize data = *(EventDataResize*)(&event_data);
     u32 Width = data.width;
     u32 Height = data.height;

@@ -66,50 +66,50 @@ void AssetDatabase::Shutdown() {
 }
 
 #if USE_ASSIMP
-void AssetDatabase::LoadAIMaterialTextures(const MeshAsset& BaseMesh, MeshT& Out, aiMaterial* Material, int Type, TextureMapType MapType) {
-    for (unsigned int i = 0; i < Material->GetTextureCount((aiTextureType)Type); i++) {
+void AssetDatabase::LoadAIMaterialTextures(const MeshAsset& base_mesh, MeshT& out, aiMaterial* material, int type, TextureMapType map_type) {
+    for (unsigned int i = 0; i < material->GetTextureCount((aiTextureType)type); i++) {
         aiString TexturePath;
-        Material->GetTexture((aiTextureType)Type, i, &TexturePath);
+        material->GetTexture((aiTextureType)type, i, &TexturePath);
 
-        Handle<Texture> LoadedTexture = TextureSystem::AcquireTexture(BaseMesh.Directory + "/" + TexturePath.C_Str());
+        Handle<Texture> LoadedTexture = TextureSystem::AcquireTexture(base_mesh.Directory + "/" + TexturePath.C_Str());
         if (LoadedTexture.IsInvalid()) {
             KERROR("[AssetDatabase::LoadMesh]: Failed to load texture %s", TexturePath.C_Str());
             continue;
         }
 
-        Out.Textures.Push(LoadedTexture);
+        out.Textures.Push(LoadedTexture);
     }
 }
 
-void AssetDatabase::ProcessAIMesh(MeshAsset& BaseMesh, MeshT& Out, aiMesh* Mesh, const aiScene* Scene) {
+void AssetDatabase::ProcessAIMesh(MeshAsset& base_mesh, MeshT& out, aiMesh* mesh, const aiScene* scene) {
     Array<Vertex3D> Vertices;
     Array<u32> Indices;
 
-    for (u32 i = 0; i < Mesh->mNumVertices; i++) {
+    for (u32 i = 0; i < mesh->mNumVertices; i++) {
         Vertex3D Vertex = {};
 
-        Vertex.Position.x = Mesh->mVertices[i].x;
-        Vertex.Position.y = Mesh->mVertices[i].y;
-        Vertex.Position.z = Mesh->mVertices[i].z;
+        Vertex.Position.x = mesh->mVertices[i].x;
+        Vertex.Position.y = mesh->mVertices[i].y;
+        Vertex.Position.z = mesh->mVertices[i].z;
 
-        if (Mesh->HasNormals()) {
+        if (mesh->HasNormals()) {
             Vertex.Normal.x = mesh->mNormals[i].x;
             Vertex.Normal.y = mesh->mNormals[i].y;
             Vertex.Normal.z = mesh->mNormals[i].z;
         }
 
         // texture coordinates
-        if (Mesh->mTextureCoords[0]) {
+        if (mesh->mTextureCoords[0]) {
             // a vertex can contain up to 8 different texture coordinates. We thus make the assumption that we won't
             // use models where a vertex can have multiple texture coordinates so we always take the first set (0).
-            Vertex.UV.x = Mesh->mTextureCoords[0][i].x;
-            Vertex.UV.y = Mesh->mTextureCoords[0][i].y;
+            Vertex.UV.x = mesh->mTextureCoords[0][i].x;
+            Vertex.UV.y = mesh->mTextureCoords[0][i].y;
 
-            if (Mesh->HasTangentsAndBitangents()) {
-                Vertex.Tangent.x = Mesh->mTangents[i].x;
-                Vertex.Tangent.y = Mesh->mTangents[i].y;
-                Vertex.Tangent.z = Mesh->mTangents[i].z;
-                Vec3f B = {Mesh->mBitangents[i].x, Mesh->mBitangents[i].y, Mesh->mBitangents[i].z};
+            if (mesh->HasTangentsAndBitangents()) {
+                Vertex.Tangent.x = mesh->mTangents[i].x;
+                Vertex.Tangent.y = mesh->mTangents[i].y;
+                Vertex.Tangent.z = mesh->mTangents[i].z;
+                Vec3f B = {mesh->mBitangents[i].x, mesh->mBitangents[i].y, mesh->mBitangents[i].z};
                 Vec3f computed_B = Cross(Vertex.Normal, Vec3f{Vertex.Tangent.x, Vertex.Tangent.y, Vertex.Tangent.z});
                 Vertex.Tangent.w = Dot(computed_B, B) < 0.0f ? -1.0f : 1.0f;
             } else {
@@ -123,18 +123,18 @@ void AssetDatabase::ProcessAIMesh(MeshAsset& BaseMesh, MeshT& Out, aiMesh* Mesh,
     }
 
     // now wak through each of the mesh's faces (a face is a mesh its triangle) and retrieve the corresponding vertex indices.
-    for (unsigned int i = 0; i < Mesh->mNumFaces; i++) {
-        aiFace Face = Mesh->mFaces[i];
+    for (unsigned int i = 0; i < mesh->mNumFaces; i++) {
+        aiFace Face = mesh->mFaces[i];
         for (unsigned int j = 0; j < Face.mNumIndices; j++)
             Indices.Push(Face.mIndices[j]);
     }
 
-    aiMaterial* Material = Scene->mMaterials[Mesh->mMaterialIndex];
+    aiMaterial* Material = scene->mMaterials[mesh->mMaterialIndex];
 
-    this->LoadAIMaterialTextures(BaseMesh, Out, Material, aiTextureType_DIFFUSE, TEXTURE_MAP_TYPE_DIFFUSE);
-    this->LoadAIMaterialTextures(BaseMesh, Out, Material, aiTextureType_SPECULAR, TEXTURE_MAP_TYPE_SPECULAR);
-    this->LoadAIMaterialTextures(BaseMesh, Out, Material, aiTextureType_NORMALS, TEXTURE_MAP_TYPE_NORMAL);
-    this->LoadAIMaterialTextures(BaseMesh, Out, Material, aiTextureType_HEIGHT, TEXTURE_MAP_TYPE_HEIGHT);
+    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_DIFFUSE, TEXTURE_MAP_TYPE_DIFFUSE);
+    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_SPECULAR, TEXTURE_MAP_TYPE_SPECULAR);
+    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_NORMALS, TEXTURE_MAP_TYPE_NORMAL);
+    this->LoadAIMaterialTextures(base_mesh, out, Material, aiTextureType_HEIGHT, TEXTURE_MAP_TYPE_HEIGHT);
 
     kraft::GeometryData Geometry = {};
     Geometry.IndexCount = (u32)Indices.Size();
@@ -144,45 +144,45 @@ void AssetDatabase::ProcessAIMesh(MeshAsset& BaseMesh, MeshT& Out, aiMesh* Mesh,
     Geometry.VertexSize = sizeof(Vertex3D);
     Geometry.Vertices = Vertices.Data();
 
-    Out.Geometry = kraft::GeometrySystem::AcquireGeometryWithData(Geometry);
+    out.Geometry = kraft::GeometrySystem::AcquireGeometryWithData(Geometry);
 }
 
-void AssetDatabase::ProcessAINode(MeshAsset& BaseMesh, aiNode* Node, const aiScene* Scene, const Mat4f& ParentTransform) {
+void AssetDatabase::ProcessAINode(MeshAsset& base_mesh, aiNode* node, const aiScene* scene, const Mat4f& parent_transform) {
     Mat4f LocalTransform;
-    LocalTransform[0][0] = Node->mTransformation.a1;
-    LocalTransform[0][1] = Node->mTransformation.b1;
-    LocalTransform[0][2] = Node->mTransformation.c1;
-    LocalTransform[0][3] = Node->mTransformation.d1;
+    LocalTransform[0][0] = node->mTransformation.a1;
+    LocalTransform[0][1] = node->mTransformation.b1;
+    LocalTransform[0][2] = node->mTransformation.c1;
+    LocalTransform[0][3] = node->mTransformation.d1;
 
-    LocalTransform[1][0] = Node->mTransformation.a2;
-    LocalTransform[1][1] = Node->mTransformation.b2;
-    LocalTransform[1][2] = Node->mTransformation.c2;
-    LocalTransform[1][3] = Node->mTransformation.d2;
+    LocalTransform[1][0] = node->mTransformation.a2;
+    LocalTransform[1][1] = node->mTransformation.b2;
+    LocalTransform[1][2] = node->mTransformation.c2;
+    LocalTransform[1][3] = node->mTransformation.d2;
 
-    LocalTransform[2][0] = Node->mTransformation.a3;
-    LocalTransform[2][1] = Node->mTransformation.b3;
-    LocalTransform[2][2] = Node->mTransformation.c3;
-    LocalTransform[2][3] = Node->mTransformation.d3;
+    LocalTransform[2][0] = node->mTransformation.a3;
+    LocalTransform[2][1] = node->mTransformation.b3;
+    LocalTransform[2][2] = node->mTransformation.c3;
+    LocalTransform[2][3] = node->mTransformation.d3;
 
-    LocalTransform[3][0] = Node->mTransformation.a4;
-    LocalTransform[3][1] = Node->mTransformation.b4;
-    LocalTransform[3][2] = Node->mTransformation.c4;
-    LocalTransform[3][3] = Node->mTransformation.d4;
+    LocalTransform[3][0] = node->mTransformation.a4;
+    LocalTransform[3][1] = node->mTransformation.b4;
+    LocalTransform[3][2] = node->mTransformation.c4;
+    LocalTransform[3][3] = node->mTransformation.d4;
 
-    Mat4f Transform = ParentTransform * LocalTransform;
+    Mat4f Transform = parent_transform * LocalTransform;
 
-    for (unsigned int i = 0; i < Node->mNumMeshes; i++) {
-        aiMesh* Mesh = Scene->mMeshes[Node->mMeshes[i]];
-        BaseMesh.SubMeshes.Push(MeshT());
-        MeshT& SubMesh = BaseMesh.SubMeshes[BaseMesh.SubMeshes.Length - 1];
+    for (unsigned int i = 0; i < node->mNumMeshes; i++) {
+        aiMesh* Mesh = scene->mMeshes[node->mMeshes[i]];
+        base_mesh.SubMeshes.Push(MeshT());
+        MeshT& SubMesh = base_mesh.SubMeshes[base_mesh.SubMeshes.Length - 1];
 
-        ProcessAIMesh(BaseMesh, SubMesh, Mesh, Scene);
+        ProcessAIMesh(base_mesh, SubMesh, Mesh, scene);
         SubMesh.Transform = Transform;
     }
 
     // then do the same for each of its children
-    for (unsigned int i = 0; i < Node->mNumChildren; i++) {
-        ProcessAINode(BaseMesh, Node->mChildren[i], Scene, Transform);
+    for (unsigned int i = 0; i < node->mNumChildren; i++) {
+        ProcessAINode(base_mesh, node->mChildren[i], scene, Transform);
     }
 }
 #else

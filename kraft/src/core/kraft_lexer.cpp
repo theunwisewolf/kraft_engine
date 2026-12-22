@@ -137,7 +137,7 @@ LexerError Lexer::NextToken(LexerToken* out_token) {
     return LEXER_ERROR_NONE;
 }
 
-LexerError Lexer::ParseNumber(const LexerToken* Token, double* OutNumber) {
+LexerError Lexer::ParseNumber(const LexerToken* token, double* out_number) {
     CHECK_EOF_ERROR();
 
     // Number formats: 10, -10, 10.10, 000.10
@@ -186,7 +186,7 @@ LexerError Lexer::ParseNumber(const LexerToken* Token, double* OutNumber) {
         }
     }
 
-    *OutNumber = (double)Sign * ((double)Decimal + ((double)Fraction / (double)FractionalDivisor));
+    *out_number = (double)Sign * ((double)Decimal + ((double)Fraction / (double)FractionalDivisor));
 
     return LEXER_ERROR_NONE;
 }

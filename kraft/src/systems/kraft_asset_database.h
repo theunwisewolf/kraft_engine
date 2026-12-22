@@ -40,9 +40,9 @@ KRAFT_API struct AssetDatabase {
 
 private:
 #if USE_ASSIMP
-    void ProcessAINode(MeshAsset& BaseMesh, aiNode* Node, const aiScene* Scene, const Mat4f& ParentTransform);
-    void ProcessAIMesh(MeshAsset& BaseMesh, MeshT& Out, aiMesh* Mesh, const aiScene* Scene);
-    void LoadAIMaterialTextures(const MeshAsset& BaseMesh, MeshT& Out, aiMaterial* Material, int Type, TextureMapType MapType);
+    void ProcessAINode(MeshAsset& base_mesh, aiNode* node, const aiScene* scene, const Mat4f& parent_transform);
+    void ProcessAIMesh(MeshAsset& base_mesh, MeshT& out, aiMesh* mesh, const aiScene* scene);
+    void LoadAIMaterialTextures(const MeshAsset& base_mesh, MeshT& out, aiMaterial* material, int type, TextureMapType map_type);
 #endif
 };
 

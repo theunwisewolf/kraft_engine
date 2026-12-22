@@ -10,12 +10,12 @@ MemoryStats::~MemoryStats() {
     }
 }
 
-KRAFT_API MemoryBlock MallocBlock(uint64_t size, MemoryTag tag, bool Zero) {
+KRAFT_API MemoryBlock MallocBlock(uint64_t size, MemoryTag tag, bool zero) {
     g_MemoryStats.Allocated += size;
     g_MemoryStats.AllocationsByTag[tag] += size;
 
     void* region = Platform::Malloc(size, false);
-    if (Zero) {
+    if (zero) {
         MemZero(region, size);
     }
 

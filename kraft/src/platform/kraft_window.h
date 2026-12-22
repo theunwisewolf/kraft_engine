@@ -28,7 +28,7 @@ struct KRAFT_API Window {
     // Everything reported since the last poll, in order
     WindowEventQueue Events;
 
-    int Init(const struct WindowOptions* Opts);
+    int Init(const struct WindowOptions* opts);
     bool PollEvents(); // Returns false if the window wants to close
     bool WaitEvents(); // Blocks until an event arrives
     bool WaitEvents(f64 timeout_seconds); // Blocks until an event arrives or the timeout elapses
@@ -40,7 +40,7 @@ struct KRAFT_API Window {
     void Maximize();
     void Restore();
     void Close();
-    void SetCursorMode(CursorMode Mode);
+    void SetCursorMode(CursorMode mode);
     void SetCursorShape(CursorShape shape);
     CursorMode GetCursorMode();
     void SetCursorPosition(f64 X, f64 Y);

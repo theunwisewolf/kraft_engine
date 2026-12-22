@@ -464,16 +464,16 @@ void RendererFrontend::EndMainRenderpass() {
 // API
 //
 
-void RendererFrontend::CreateRenderPipeline(Shader* Shader) {
-    renderer_data_internal.backend->CreateRenderPipeline(Shader);
+void RendererFrontend::CreateRenderPipeline(Shader* shader) {
+    renderer_data_internal.backend->CreateRenderPipeline(shader);
 }
 
-void RendererFrontend::DestroyRenderPipeline(Shader* Shader) {
-    renderer_data_internal.backend->DestroyRenderPipeline(Shader);
+void RendererFrontend::DestroyRenderPipeline(Shader* shader) {
+    renderer_data_internal.backend->DestroyRenderPipeline(shader);
 }
 
-void RendererFrontend::UseShader(const Shader* Shader, u32 variant_index) {
-    renderer_data_internal.backend->UseShader(Shader, variant_index);
+void RendererFrontend::UseShader(const Shader* shader, u32 variant_index) {
+    renderer_data_internal.backend->UseShader(shader, variant_index);
 }
 
 void RendererFrontend::DrawGeometry(const GeometryDrawData& draw_data, Handle<Buffer> index_buffer) {
@@ -484,8 +484,8 @@ void RendererFrontend::ApplyGlobalShaderProperties(Shader* shader, Handle<Buffer
     renderer_data_internal.backend->ApplyGlobalShaderProperties(shader, ubo_buffer, materials_buffer);
 }
 
-void RendererFrontend::ApplyLocalShaderProperties(Shader* ActiveShader, void* Data) {
-    renderer_data_internal.backend->ApplyLocalShaderProperties(ActiveShader, Data);
+void RendererFrontend::ApplyLocalShaderProperties(Shader* active_shader, void* data) {
+    renderer_data_internal.backend->ApplyLocalShaderProperties(active_shader, data);
 }
 
 bool RendererFrontend::CreateGeometry(Geometry* geometry, u32 vertex_count, const void* vertices, u32 vertex_size, u32 index_count, const void* indices, const u32 index_size) {
@@ -938,7 +938,7 @@ render_surface_end:
     KRAFT_TIMING_STATS_ACCUM2(surface_end_timer, frame_stats.total_ms, surface_stats.end_total_ms);
 }
 
-RendererFrontend* CreateRendererFrontend(const RendererOptions* Opts) {
+RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
     KASSERT(g_Renderer == nullptr);
 
     renderer_data_internal.arena = CreateArena({
@@ -951,7 +951,7 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* Opts) {
     g_Device = ArenaPush(renderer_data_internal.arena, GPUDevice);
 
     g_Renderer->Settings = ArenaPush(renderer_data_internal.arena, RendererOptions);
-    MemCpy(g_Renderer->Settings, Opts, sizeof(RendererOptions));
+    MemCpy(g_Renderer->Settings, opts, sizeof(RendererOptions));
     KASSERTM(g_Renderer->Settings->Backend != RendererBackendType::RENDERER_BACKEND_TYPE_NONE, "No renderer backend specified");
 
     ResourceManager = CreateVulkanResourceManager(renderer_data_internal.arena);
@@ -999,7 +999,7 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* Opts) {
     return g_Renderer;
 }
 
-void DestroyRendererFrontend(RendererFrontend* Instance) {
+void DestroyRendererFrontend(RendererFrontend* instance) {
     renderer_data_internal.backend->Shutdown();
     MemZero(renderer_data_internal.backend, sizeof(RendererBackend));
 

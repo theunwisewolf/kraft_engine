@@ -1060,7 +1060,7 @@ struct ResourceManager* CreateVulkanResourceManager(ArenaAllocator* arena) {
     return api;
 }
 
-void DestroyVulkanResourceManager(struct ResourceManager* ResourceManager) {
+void DestroyVulkanResourceManager(struct ResourceManager* resource_manager) {
     state->bind_group_pool.Destroy();
     state->cmd_pool_pool.Destroy();
     state->cmd_buffer_pool.Destroy();

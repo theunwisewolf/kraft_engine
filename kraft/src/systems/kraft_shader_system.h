@@ -81,7 +81,7 @@ struct ShaderSystem
 
     // Finds a uniform by name in the given shader
     static bool GetUniform(const Shader* shader, String8 name, ShaderUniform* uniform);
-    static bool GetUniformByIndex(const Shader* shader, u32 Index, ShaderUniform* uniform);
+    static bool GetUniformByIndex(const Shader* shader, u32 index, ShaderUniform* uniform);
 
     template<typename T>
     static bool SetUniformByIndex(u32 index, T value, bool invalidate = false)

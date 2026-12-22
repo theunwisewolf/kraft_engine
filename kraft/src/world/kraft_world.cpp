@@ -38,48 +38,48 @@ Entity World::CreateEntity() {
     return NewEntity;
 }
 
-Entity World::CreateEntity(String8 name, EntityHandleT Parent, Vec3f Position, Vec3f Rotation, Vec3f Scale) {
+Entity World::CreateEntity(String8 name, EntityHandleT parent, Vec3f position, Vec3f rotation, Vec3f scale) {
     EntityHandleT EntityHandle = Registry.create();
     Entity NewEntity = Entity(EntityHandle, this);
     this->Entities[EntityHandle] = NewEntity;
     this->EntityCount++;
 
     Registry.emplace<MetadataComponent>(EntityHandle, name);
-    Registry.emplace<RelationshipComponent>(EntityHandle, Parent);
-    Registry.emplace<TransformComponent>(EntityHandle, Position, Rotation, Scale);
-    if (Parent != EntityHandleInvalid) {
-        RelationshipComponent& Relationship = Registry.get<RelationshipComponent>(Parent);
+    Registry.emplace<RelationshipComponent>(EntityHandle, parent);
+    Registry.emplace<TransformComponent>(EntityHandle, position, rotation, scale);
+    if (parent != EntityHandleInvalid) {
+        RelationshipComponent& Relationship = Registry.get<RelationshipComponent>(parent);
         Relationship.Children.Push(EntityHandle);
     }
 
     return NewEntity;
 }
 
-Entity World::CreateEntity(String8 name, const Entity& Parent, Vec3f Position, Vec3f Rotation, Vec3f Scale) {
-    return this->CreateEntity(name, Parent.EntityHandle, Position, Rotation, Scale);
+Entity World::CreateEntity(String8 name, const Entity& parent, Vec3f position, Vec3f rotation, Vec3f scale) {
+    return this->CreateEntity(name, parent.EntityHandle, position, rotation, scale);
 }
 
-void World::DestroyEntity(Entity Entity) {
+void World::DestroyEntity(Entity entity) {
     // RelationshipComponent& Relationship = Registry.get<RelationshipComponent>(Entity.EntityHandle);
-    RelationshipComponent& ParentRelationship = Registry.get<RelationshipComponent>(Entity.GetParent());
+    RelationshipComponent& ParentRelationship = Registry.get<RelationshipComponent>(entity.GetParent());
 
     for (int i = 0; i < ParentRelationship.Children.Length; i++) {
-        if (ParentRelationship.Children[i] == Entity.EntityHandle) {
+        if (ParentRelationship.Children[i] == entity.EntityHandle) {
             ParentRelationship.Children.Pop(i);
             break;
         }
     }
 
-    Registry.destroy(Entity.EntityHandle);
+    Registry.destroy(entity.EntityHandle);
 }
 
-Entity World::GetEntity(EntityHandleT Handle) const {
-    KASSERT(Handle != EntityHandleInvalid);
-    return Entities.at(Handle);
+Entity World::GetEntity(EntityHandleT handle) const {
+    KASSERT(handle != EntityHandleInvalid);
+    return Entities.at(handle);
 }
 
-bool World::IsValidEntity(EntityHandleT Handle) const {
-    return Entities.contains(Handle);
+bool World::IsValidEntity(EntityHandleT handle) const {
+    return Entities.contains(handle);
 }
 
 void World::Render() {

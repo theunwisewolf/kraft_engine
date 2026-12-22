@@ -175,7 +175,7 @@ struct KRAFT_API Platform {
     static const int ConsoleColorBGLoMagenta;
     static const int ConsoleColorBGHiMagenta;
 
-    static void ConsoleSetColor(int Color);
+    static void ConsoleSetColor(int color);
     static void ConsoleOutputString(const char* str);
     static void ConsoleOutputString(const char* str, int color);
     static void ConsoleOutputStringError(const char* str);
@@ -240,7 +240,7 @@ struct KRAFT_API Platform {
 
 #if defined(KRAFT_GUI_APP)
     // Windowing
-    static Window* CreatePlatformWindow(const struct WindowOptions* Opts);
+    static Window* CreatePlatformWindow(const struct WindowOptions* opts);
     static void DestroyPlatformWindow(struct Window* Window);
     static Window* GetWindow();
     static bool OpenFileDialog(ArenaAllocator* arena, const char* filter, String8* out_path); // filter: "JSON Files|*.json|All Files|*.*"

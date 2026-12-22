@@ -60,10 +60,10 @@ static Vec2f WindowToFramebuffer(Window* window, f64 x, f64 y) {
 // How many windows are open: GLFW is let go of with the last of them
 static u32 g_window_count;
 
-int Window::Init(const WindowOptions* Opts) {
+int Window::Init(const WindowOptions* opts) {
     MemSet(this, 0, sizeof(Window));
-    this->CustomTitleBar = Opts->CustomTitleBar;
-    this->Primary = Opts->Primary;
+    this->CustomTitleBar = opts->CustomTitleBar;
+    this->Primary = opts->Primary;
     this->CurrentCursorShape = CURSOR_SHAPE_ARROW;
 
     if (!glfwInit()) {
@@ -72,17 +72,17 @@ int Window::Init(const WindowOptions* Opts) {
     }
 
     glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-    glfwWindowHint(GLFW_MAXIMIZED, Opts->StartMaximized);
-    glfwWindowHint(GLFW_FOCUSED, Opts->Focused);
-    glfwWindowHint(GLFW_FOCUS_ON_SHOW, Opts->Focused);
+    glfwWindowHint(GLFW_MAXIMIZED, opts->StartMaximized);
+    glfwWindowHint(GLFW_FOCUSED, opts->Focused);
+    glfwWindowHint(GLFW_FOCUS_ON_SHOW, opts->Focused);
 #if defined(KRAFT_PLATFORM_WINDOWS)
     // CreatePlatformWindow shows one that is not to take the focus itself, behind the other windows
-    glfwWindowHint(GLFW_VISIBLE, Opts->Focused);
+    glfwWindowHint(GLFW_VISIBLE, opts->Focused);
 #endif
     glfwWindowHint(GLFW_SRGB_CAPABLE, true);
 
-    i32 width = (i32)Opts->Width;
-    i32 height = (i32)Opts->Height;
+    i32 width = (i32)opts->Width;
+    i32 height = (i32)opts->Height;
 #if defined(KRAFT_PLATFORM_MACOS)
     // A Mac sizes windows in points, and the size asked for is in pixels
     if (GLFWmonitor* primary = glfwGetPrimaryMonitor()) {
@@ -95,7 +95,7 @@ int Window::Init(const WindowOptions* Opts) {
     }
 #endif
 
-    this->PlatformWindowHandle = glfwCreateWindow(width, height, *Opts->Title, NULL, NULL);
+    this->PlatformWindowHandle = glfwCreateWindow(width, height, *opts->Title, NULL, NULL);
     if (!this->PlatformWindowHandle) {
         if (g_window_count == 0) {
             glfwTerminate();
@@ -105,7 +105,7 @@ int Window::Init(const WindowOptions* Opts) {
         return KRAFT_ERROR_GLFW_CREATE_WINDOW_FAILED;
     }
 #if defined(KRAFT_PLATFORM_MACOS)
-    if (Opts->CustomTitleBar) {
+    if (opts->CustomTitleBar) {
         MacUseCustomTitleBar(this, width, height);
     }
 #endif
@@ -125,7 +125,7 @@ int Window::Init(const WindowOptions* Opts) {
             this->RefreshRateHz = (f32)mode->refreshRate;
         }
 
-        if (mode && !Opts->StartMaximized) {
+        if (mode && !opts->StartMaximized) {
             glfwSetWindowPos(this->PlatformWindowHandle, (mode->width - this->Width) / 2, (mode->height - this->Height) / 2);
         }
     }
@@ -150,8 +150,8 @@ int Window::Init(const WindowOptions* Opts) {
     }
     g_window_count++;
 
-    u32 LengthToCopy = StringLengthClamped(*Opts->Title, sizeof(this->Title));
-    StringNCopy(this->Title, *Opts->Title, LengthToCopy);
+    u32 LengthToCopy = StringLengthClamped(*opts->Title, sizeof(this->Title));
+    StringNCopy(this->Title, *opts->Title, LengthToCopy);
 
     return 0;
 }
@@ -300,8 +300,8 @@ Rect Window::SystemCaptionButtons() {
 }
 #endif
 
-void Window::SetCursorMode(CursorMode Mode) {
-    glfwSetInputMode(this->PlatformWindowHandle, GLFW_CURSOR, (int)Mode);
+void Window::SetCursorMode(CursorMode mode) {
+    glfwSetInputMode(this->PlatformWindowHandle, GLFW_CURSOR, (int)mode);
 }
 
 CursorMode Window::GetCursorMode() {

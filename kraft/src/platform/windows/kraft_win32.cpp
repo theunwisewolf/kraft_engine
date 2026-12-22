@@ -249,14 +249,14 @@ const void* Platform::MemChr(const void* region, int value, uint64_t size) {
 // Console Specific Functions
 // ------------------------------------------
 
-void Platform::ConsoleSetColor(int Color) {
-    SetConsoleTextAttribute(s_ConsoleOutputHandle, Color);
+void Platform::ConsoleSetColor(int color) {
+    SetConsoleTextAttribute(s_ConsoleOutputHandle, color);
 }
 
 // https://docs.microsoft.com/en-us/windows/console/using-the-high-level-input-and-output-functions
-void Platform::ConsoleOutputString(const char* Str) {
+void Platform::ConsoleOutputString(const char* str) {
 #ifdef UNICODE
-    int CharacterCount = MultiByteToWideChar(CP_UTF8, 0, Str, -1, NULL, 0);
+    int CharacterCount = MultiByteToWideChar(CP_UTF8, 0, str, -1, NULL, 0);
     if (!CharacterCount) {
         OutputDebugString(L"MultiByteToWideChar failed to get character count");
         return;
@@ -271,20 +271,20 @@ void Platform::ConsoleOutputString(const char* Str) {
     OutputDebugString(*WideString);
     WriteConsole(s_ConsoleOutputHandle, *WideString, (DWORD)WideString.Length, 0, NULL);
 #else
-    OutputDebugString(Str);
-    WriteConsole(s_ConsoleOutputHandle, Str, (DWORD)StringLength(Str), 0, NULL);
+    OutputDebugString(str);
+    WriteConsole(s_ConsoleOutputHandle, str, (DWORD)StringLength(str), 0, NULL);
 #endif
 }
 
-void Platform::ConsoleOutputString(const char* Str, int Color) {
-    ConsoleSetColor(Color);
-    ConsoleOutputString(Str);
+void Platform::ConsoleOutputString(const char* str, int color) {
+    ConsoleSetColor(color);
+    ConsoleOutputString(str);
     ConsoleResetFormatting();
 }
 
-void Platform::ConsoleOutputStringError(const char* Str) {
+void Platform::ConsoleOutputStringError(const char* str) {
 #ifdef UNICODE
-    int CharacterCount = MultiByteToWideChar(CP_UTF8, 0, Str, -1, NULL, 0);
+    int CharacterCount = MultiByteToWideChar(CP_UTF8, 0, str, -1, NULL, 0);
     if (!CharacterCount) {
         OutputDebugString(L"MultiByteToWideChar failed to get character count");
         return;
@@ -299,14 +299,14 @@ void Platform::ConsoleOutputStringError(const char* Str) {
     OutputDebugString(*WideString);
     WriteConsole(s_ConsoleErrorHandle, *WideString, (DWORD)WideString.Length, 0, NULL);
 #else
-    OutputDebugString(Str);
-    WriteConsole(s_ConsoleErrorHandle, Str, (DWORD)StringLength(Str), 0, NULL);
+    OutputDebugString(str);
+    WriteConsole(s_ConsoleErrorHandle, str, (DWORD)StringLength(str), 0, NULL);
 #endif
 }
 
-void Platform::ConsoleOutputStringError(const char* Str, int Color) {
-    ConsoleSetColor(Color);
-    ConsoleOutputStringError(Str);
+void Platform::ConsoleOutputStringError(const char* str, int color) {
+    ConsoleSetColor(color);
+    ConsoleOutputStringError(str);
     ConsoleResetFormatting();
 }
 
@@ -1080,9 +1080,9 @@ static LRESULT CALLBACK CustomFrameWindowProc(HWND window_handle, UINT message, 
     return result;
 }
 
-Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
+Window* Platform::CreatePlatformWindow(const WindowOptions* opts) {
     Window* window = (Window*)Malloc(sizeof(Window), false);
-    if (window->Init(Opts) != 0) {
+    if (window->Init(opts) != 0) {
         Free(window);
         return nullptr;
     }
@@ -1091,7 +1091,7 @@ Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
     MemSet(window->PlatformWindowState, 0, sizeof(PlatformWindowState));
     window->PlatformWindowState->hWindow = glfwGetWin32Window(window->PlatformWindowHandle);
     window->PlatformWindowState->hInstance = GetModuleHandleW(NULL);
-    if (Opts->CustomTitleBar) {
+    if (opts->CustomTitleBar) {
         HWND window_handle = window->PlatformWindowState->hWindow;
         SetPropW(window_handle, KRAFT_WINDOW_PROPERTY, window);
         window->PlatformWindowState->OriginalWindowProc = (WNDPROC)SetWindowLongPtrW(window_handle, GWLP_WNDPROC, (LONG_PTR)CustomFrameWindowProc);
@@ -1102,7 +1102,7 @@ Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
             RECT frame = {};
             AdjustWindowRectExForDpi(&frame, (DWORD)GetWindowLongW(window_handle, GWL_STYLE), FALSE, (DWORD)GetWindowLongW(window_handle, GWL_EXSTYLE), GetDpiForWindow(window_handle));
             LONG restored_width = placement.rcNormalPosition.right - placement.rcNormalPosition.left;
-            LONG restored_height = (LONG)Opts->Height + frame.bottom;
+            LONG restored_height = (LONG)opts->Height + frame.bottom;
             MONITORINFO monitor = {sizeof(monitor)};
             MONITORINFO primary = {sizeof(primary)};
             GetMonitorInfoW(MonitorFromWindow(window_handle, MONITOR_DEFAULTTONEAREST), &monitor);
@@ -1116,18 +1116,18 @@ Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
             RECT window_rect;
             GetClientRect(window_handle, &client_rect);
             GetWindowRect(window_handle, &window_rect);
-            int client_height_excess = (client_rect.bottom - client_rect.top) - (int)Opts->Height;
+            int client_height_excess = (client_rect.bottom - client_rect.top) - (int)opts->Height;
             SetWindowPos(window_handle, nullptr, 0, 0, window_rect.right - window_rect.left, (window_rect.bottom - window_rect.top) - client_height_excess, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
         glfwGetWindowSize(window->PlatformWindowHandle, &window->Width, &window->Height);
         glfwGetFramebufferSize(window->PlatformWindowHandle, &window->FramebufferWidth, &window->FramebufferHeight);
     }
 
-    if (!Opts->Focused) {
+    if (!opts->Focused) {
         SetWindowPos(window->PlatformWindowState->hWindow, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
-    if (Opts->Primary) {
+    if (opts->Primary) {
         State->PrimaryWindow = window;
     }
 

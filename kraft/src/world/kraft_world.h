@@ -25,13 +25,13 @@ struct World
     ~World();
 
     Entity GetRoot() const;
-    Entity GetEntity(EntityHandleT Handle) const;
-    bool   IsValidEntity(EntityHandleT Handle) const;
+    Entity GetEntity(EntityHandleT handle) const;
+    bool   IsValidEntity(EntityHandleT handle) const;
 
     Entity CreateEntity();
-    Entity CreateEntity(String8 name, EntityHandleT Parent, Vec3f Position = Vec3fZero, Vec3f Rotation = Vec3fZero, Vec3f Scale = Vec3fOne);
-    Entity CreateEntity(String8 name, const Entity& Parent, Vec3f Position = Vec3fZero, Vec3f Rotation = Vec3fZero, Vec3f Scale = Vec3fOne);
-    void   DestroyEntity(Entity Entity);
+    Entity CreateEntity(String8 name, EntityHandleT parent, Vec3f position = Vec3fZero, Vec3f rotation = Vec3fZero, Vec3f scale = Vec3fOne);
+    Entity CreateEntity(String8 name, const Entity& parent, Vec3f position = Vec3fZero, Vec3f rotation = Vec3fZero, Vec3f scale = Vec3fOne);
+    void   DestroyEntity(Entity entity);
 
     void                       Render();
     Mat4f                      GetWorldSpaceTransformMatrix(Entity E);
