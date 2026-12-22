@@ -223,9 +223,7 @@ KRAFT_API bool ReadLink(ArenaAllocator* arena, String8 path, LinkInfo* out) {
         name_count -= 4;
     }
 
-    i32 bytes = WideCharToMultiByte(CP_UTF8, 0, name, name_count, nullptr, 0, nullptr, nullptr);
-    out->target = ArenaPushString8Empty(arena, (u64)bytes);
-    WideCharToMultiByte(CP_UTF8, 0, name, name_count, (char*)out->target.ptr, bytes, nullptr, nullptr);
+    out->target = String8FromWide(arena, name, (u64)name_count);
     out->directory = directory || junction;
     out->junction = junction;
     ScratchEnd(scratch);

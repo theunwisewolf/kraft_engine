@@ -16,3 +16,4 @@ CTestTestfile.cmake
 _deps
 *.10x
 kraft\vendor
+.cache

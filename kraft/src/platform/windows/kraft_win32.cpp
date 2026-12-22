@@ -419,11 +419,7 @@ String8 Platform::ExecutablePath(ArenaAllocator* arena) {
         return String8{};
     }
 
-    i32 bytes = WideCharToMultiByte(CP_UTF8, 0, module_path, (i32)length, nullptr, 0, nullptr, nullptr);
-    String8 path = ArenaPushString8Empty(arena, (u64)bytes);
-    WideCharToMultiByte(CP_UTF8, 0, module_path, (i32)length, (char*)path.ptr, bytes, nullptr, nullptr);
-
-    return path;
+    return String8FromWide(arena, module_path, length);
 }
 
 String8 Platform::ExecutableDirectory(ArenaAllocator* arena) {
@@ -817,11 +813,7 @@ String8 Platform::DocumentsDirectory(ArenaAllocator* arena) {
         length = (DWORD)lstrlenW(folder);
     }
 
-    i32 bytes = WideCharToMultiByte(CP_UTF8, 0, folder, (i32)length, nullptr, 0, nullptr, nullptr);
-    String8 path = ArenaPushString8Empty(arena, (u64)bytes);
-    WideCharToMultiByte(CP_UTF8, 0, folder, (i32)length, (char*)path.ptr, bytes, nullptr, nullptr);
-
-    return path;
+    return String8FromWide(arena, folder, length);
 }
 
 bool Platform::HasStandardOutput() {

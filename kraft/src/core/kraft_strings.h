@@ -173,8 +173,11 @@ u64 Utf8Next(const char* text, u64 length, u64 offset);
 u64 Utf8Count(String8 text);
 
 #if defined(KRAFT_PLATFORM_WINDOWS)
-// Converts a null-terminated UTF-16 string, as Windows APIs give them, to UTF-8 in `arena`
-// A lone surrogate becomes U+FFFD; a null `wide` gives an empty string
+// Converts `count` UTF-16 units, as Windows APIs give them, to UTF-8 in `arena`, with a 0 after it
+// A lone surrogate becomes U+FFFD
+String8 String8FromWide(ArenaAllocator* arena, const wchar_t* wide, u64 count);
+
+// The same for a null-terminated string; a null `wide` gives an empty string
 String8 String8FromWide(ArenaAllocator* arena, const wchar_t* wide);
 #endif
 

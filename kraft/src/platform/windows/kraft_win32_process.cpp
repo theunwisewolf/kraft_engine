@@ -94,11 +94,7 @@ static String8 Win32FindProgram(ArenaAllocator* arena, String8 program) {
     for (u32 index = 0; index < KRAFT_C_ARRAY_SIZE(extensions); index++) {
         DWORD length = SearchPathW(nullptr, name, extensions[index], (DWORD)KRAFT_C_ARRAY_SIZE(found), found, nullptr);
         if (length > 0 && length < KRAFT_C_ARRAY_SIZE(found)) {
-            i32 bytes = WideCharToMultiByte(CP_UTF8, 0, found, (i32)length, nullptr, 0, nullptr, nullptr);
-            String8 path = ArenaPushString8Empty(arena, (u64)bytes);
-            WideCharToMultiByte(CP_UTF8, 0, found, (i32)length, (char*)path.ptr, bytes, nullptr, nullptr);
-
-            return path;
+            return String8FromWide(arena, found, length);
         }
     }
 
