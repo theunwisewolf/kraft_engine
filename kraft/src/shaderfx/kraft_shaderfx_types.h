@@ -120,6 +120,10 @@ struct VariantDefinition
 struct ShaderEffect
 {
     String8 name;
+    
+    // Path of the .kfx source
+    // The parser reads it from its input
+    // LoadShaderFX rebuilds it from the folder of the .bkfx it loaded
     String8 resource_path;
 
     u32                     vertex_layout_count;

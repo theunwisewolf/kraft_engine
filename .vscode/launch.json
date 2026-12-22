@@ -21,10 +21,23 @@
                 "traceResponse": false
             },
             "sourceFileMap": {},
-            // "preLaunchTask": "kraft: Compile Shaders"
             "linux": {
                 "type": "lldb",
             }
+        },
+        {
+            // Debugs the shader compiler on the open .kfx file, from any app
+            "name": "Launch Shader Compiler",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/Debug/shader_compiler.exe",
+            "args": [
+                "${file}"
+            ],
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+            "preLaunchTask": "kraft: Build Shader Compiler"
         }
     ]
 }

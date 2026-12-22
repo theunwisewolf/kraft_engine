@@ -2,21 +2,35 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "kraft: Compile Shaders",
+            "label": "kraft: Build Shader Compiler",
             "type": "shell",
+            "options": {
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": ["/d", "/c"]
+                }
+            },
+            "command": "${workspaceFolder}\\tools\\shader_compiler\\Build.bat",
+            "args": ["Debug"],
+            "problemMatcher": []
+        },
+        {
+            "label": "kraft: Compile Shaders In Current Folder",
+            "detail": "Compiles the .kfx files in the folder of the open file",
+            "type": "shell",
+            "options": {
+                "shell": {
+                    "executable": "cmd.exe",
+                    "args": ["/d", "/c"]
+                }
+            },
             "group": {
                 "kind": "build",
                 "isDefault": true
             },
-            "presentation": {
-                "reveal": "silent",
-                "panel": "shared",
-                "close": true,
-            },
-            "command": "${workspaceFolder}/tools/shader_compiler/bin/KraftShaderCompiler.exe",
-            "args": [
-                "${workspaceFolder}/res/shaders"
-            ]
+            "command": "${workspaceFolder}\\BuildShaders.bat",
+            "args": ["Debug", "${fileDirname}"],
+            "problemMatcher": []
         }
     ]
 }

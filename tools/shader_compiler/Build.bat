@@ -13,15 +13,29 @@ for %%i in ("%tool_dir%..\..") do set root=%%~fi\
 set kraft_src=%root%kraft\src
 set kraft_vendor=%root%kraft\vendor
 set out_dir=%root%bin\%build_type%
+:: Object files and kraft.lib go in their own folder
+:: The app build writes kraft.obj and kraft.lib to out_dir with a different CRT
+set obj_dir=%out_dir%\shader_compiler
 
-if not exist "%out_dir%" mkdir "%out_dir%"
+if not exist "%obj_dir%" mkdir "%obj_dir%"
 
 :: ---- Compiler ----
+:: clang-cl must be on PATH. If it isn't, locate the newest Visual Studio with
+:: vswhere and run its vcvarsall. Don't hardcode a VS version/edition path here:
+:: upgrading VS (e.g. 2022 -> 2026) moves it and silently breaks this script.
+set "vswhere=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
+where clang-cl >nul 2>&1
+if %ERRORLEVEL% neq 0 if "%DevEnvDir%"=="" if exist "%vswhere%" (
+    for /f "usebackq tokens=*" %%i in (`"%vswhere%" -latest -prerelease -products * -property installationPath`) do (
+        if exist "%%i\VC\Auxiliary\Build\vcvarsall.bat" call "%%i\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul 2>&1
+    )
+)
+
 where clang-cl >nul 2>&1
 if %ERRORLEVEL% neq 0 (
-    if "%DevEnvDir%"=="" (
-        call "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvarsall.bat" x64 >nul 2>&1
-    )
+    echo ERROR: clang-cl not found on PATH, and no Visual Studio C++ toolchain was located.
+    echo        Install the "C++ Clang tools for Windows" VS component, or put LLVM\bin on PATH.
+    exit /b 1
 )
 
 set cc=clang-cl
@@ -80,36 +94,36 @@ for /f "tokens=2 delims=." %%a in ("%time%") do set t_build_start_cs=%%a
 :: ---- Compile ----
 call :timer_start
 echo [1/4] Compiling kraft.cpp...
-%cc% %common_flags% /c "%kraft_src%\kraft.cpp" /Fo"%out_dir%\kraft.obj" /Fd"%out_dir%\kraft.pdb"
+%cc% %common_flags% /c "%kraft_src%\kraft.cpp" /Fo"%obj_dir%\kraft.obj" /Fd"%obj_dir%\kraft.pdb"
 if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "kraft.cpp"
 
 call :timer_start
 echo [2/4] Compiling ufbx.c...
-%cc% %arch% /MD /c /I"%kraft_vendor%\ufbx\include\ufbx" "%kraft_vendor%\ufbx\src\ufbx.c" /Fo"%out_dir%\ufbx.obj"
+%cc% %arch% /MD /c /I"%kraft_vendor%\ufbx\include\ufbx" "%kraft_vendor%\ufbx\src\ufbx.c" /Fo"%obj_dir%\ufbx.obj"
 if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "ufbx.c"
 
 call :timer_start
 echo [3/4] Compiling shader_compiler...
-%cc% %common_flags% /c "%tool_dir%vendor\spirv-reflect\spirv_reflect.c" /Fo"%out_dir%\spirv_reflect.obj"
+%cc% %common_flags% /c "%tool_dir%vendor\spirv-reflect\spirv_reflect.c" /Fo"%obj_dir%\spirv_reflect.obj"
 if %ERRORLEVEL% neq 0 goto :error
-%cc% %common_flags% /c "%tool_dir%src\main.cpp" /Fo"%out_dir%\shader_compiler.obj" /Fd"%out_dir%\shader_compiler.pdb"
+%cc% %common_flags% /c "%tool_dir%src\main.cpp" /Fo"%obj_dir%\shader_compiler.obj" /Fd"%obj_dir%\shader_compiler.pdb"
 if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "shader_compiler"
 
 :: ---- Lib + Link ----
 call :timer_start
 echo [4/4] Linking shader_compiler.exe...
-llvm-lib /OUT:"%out_dir%\kraft.lib" "%out_dir%\kraft.obj" "%out_dir%\ufbx.obj"
+llvm-lib /OUT:"%obj_dir%\kraft.lib" "%obj_dir%\kraft.obj" "%obj_dir%\ufbx.obj"
 if %ERRORLEVEL% neq 0 goto :error
 
 set system_libs=user32.lib gdi32.lib shell32.lib kernel32.lib ole32.lib ucrt.lib msvcrt.lib
 
 lld-link /OUT:"%out_dir%\shader_compiler.exe"^
- "%out_dir%\shader_compiler.obj"^
- "%out_dir%\spirv_reflect.obj"^
- "%out_dir%\kraft.lib"^
+ "%obj_dir%\shader_compiler.obj"^
+ "%obj_dir%\spirv_reflect.obj"^
+ "%obj_dir%\kraft.lib"^
  "%shaderc_lib%"^
  "%glfw_lib%"^
  %system_libs%^

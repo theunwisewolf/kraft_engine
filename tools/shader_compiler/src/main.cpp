@@ -178,7 +178,8 @@ bool CompileShaderFX(ArenaAllocator* arena, shaderfx::ShaderEffect* shader, Stri
 
     kraft::Buffer binary_output;
     binary_output.WriteString(shader->name);
-    binary_output.WriteString(shader->resource_path);
+    // Only the source's name, so the output is the same wherever the compiler is run from
+    binary_output.WriteString(fs::Basename(arena, shader->resource_path));
 
     binary_output.Writeu32(shader->vertex_layout_count);
     for (u32 i = 0; i < shader->vertex_layout_count; i++) {

@@ -1265,14 +1265,16 @@ bool LoadShaderFX(ArenaAllocator* arena, String8 path, ShaderEffect* effect) {
 
     TempArena scratch = ScratchBegin(&arena, 1);
 
-    u64 binary_buffer_size = fs::GetFileSize(&file) + 1;
-    u8* file_buf = ArenaPushArray(scratch.arena, u8, true);
-    fs::ReadAllBytes(&file, &file_buf);
+    buffer file_data = fs::ReadAllBytes(scratch.arena, &file);
     fs::CloseFile(&file);
 
-    Buffer Reader((char*)file_buf, binary_buffer_size);
+    Buffer Reader((char*)file_data.ptr, file_data.count);
     effect->name = Reader.ReadString(arena);
-    effect->resource_path = Reader.ReadString(arena);
+
+    // The file holds the source's name, and the source sits next to the .bkfx
+    // Basename also handles files from older compilers, which held the source's full path
+    String8 source_name = fs::Basename(scratch.arena, Reader.ReadString(scratch.arena));
+    effect->resource_path = fs::CleanPath(arena, fs::PathJoin(scratch.arena, fs::Dirname(scratch.arena, path), source_name));
 
     effect->vertex_layout_count = Reader.Readu32();
     effect->vertex_layouts = ArenaPushArray(arena, VertexLayoutDefinition, effect->vertex_layout_count);
