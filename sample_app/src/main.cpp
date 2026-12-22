@@ -109,7 +109,7 @@ int main(int argc, char** argv) {
     }
 
     // Enable shader hot-reloading
-    ShaderSystem::EnableHotReload(arena, S("../../tools/shader_compiler/bin/Debug/KraftShaderCompiler.exe"), S("res/shaders"));
+    ShaderSystem::EnableHotReload(arena, S("shader_compiler.exe"), S("res/shaders"));
 
     // Window->Maximize();
 

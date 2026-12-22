@@ -34,7 +34,6 @@ struct RendererOptions
 {
     RendererBackendType backend = RENDERER_BACKEND_TYPE_VULKAN;
     bool                vsync = false;
-    u16                 global_ubo_size_in_bytes = 128;
     u16                 texture_cache_size = 512;
     u16                 max_materials = 1024;
     // The most a single material's data can take, in bytes
