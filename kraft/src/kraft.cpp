@@ -75,19 +75,19 @@ Window* CreateWindow(String title, u32 width, u32 height) {
 void DestroyWindow(Window* window) {}
 
 r::RendererFrontend* CreateRenderer(const RendererOptions& options) {
-    auto RendererInstance = r::CreateRendererFrontend(&options);
-    if (!RendererInstance) {
+    auto instance = r::CreateRendererFrontend(&options);
+    if (!instance) {
         KERROR("Failed to initialize renderer frontend");
         return nullptr;
     }
 
     AssetDatabase::Init();
-    TextureSystem::Init(options.TextureCacheSize);
+    TextureSystem::Init(options.texture_cache_size);
     MaterialSystem::Init(options);
     GeometrySystem::Init({.MaxGeometriesCount = 256});
     ShaderSystem::Init(256);
 
-    return RendererInstance;
+    return instance;
 }
 
 void DestroyRenderer(r::RendererFrontend* instance) {

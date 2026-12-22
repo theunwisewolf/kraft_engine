@@ -99,8 +99,8 @@ int main(int argc, char** argv) {
     });
 
     auto renderer = CreateRenderer({
-        .Backend = RENDERER_BACKEND_TYPE_VULKAN, .MaterialBufferSize = 64,
-        // .MSAASamples = 8,
+        .backend = RENDERER_BACKEND_TYPE_VULKAN, .material_buffer_size = 64,
+        // .msaa_samples = 8,
     });
 
     if (!renderer) {

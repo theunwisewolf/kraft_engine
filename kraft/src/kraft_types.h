@@ -20,15 +20,31 @@ enum RendererBackendType : int
     RENDERER_BACKEND_TYPE_NUM_COUNT
 };
 
+enum GpuPreference : u8
+{
+    GPU_PREFERENCE_DISCRETE,
+    GPU_PREFERENCE_INTEGRATED,
+    // The GPU the window's monitor is connected to, so frames aren't copied from another GPU to be shown
+    GPU_PREFERENCE_DISPLAY,
+    // A driver that draws on the CPU, such as lavapipe or SwiftShader, where one is installed
+    GPU_PREFERENCE_SOFTWARE,
+};
+
 struct RendererOptions
 {
-    RendererBackendType Backend = RENDERER_BACKEND_TYPE_VULKAN;
-    bool                VSync = false;
-    u16                 GlobalUBOSizeInBytes = 128;
-    u16                 TextureCacheSize = 512;
-    u16                 MaxMaterials = 1024;
-    u16                 MaterialBufferSize = 64; // Maximum size of a single material in bytes
-    u8                  MSAASamples = 1;         // 1 = no MSAA, 2/4/8 = MSAA sample count
+    RendererBackendType backend = RENDERER_BACKEND_TYPE_VULKAN;
+    bool                vsync = false;
+    u16                 global_ubo_size_in_bytes = 128;
+    u16                 texture_cache_size = 512;
+    u16                 max_materials = 1024;
+    // The most a single material's data can take, in bytes
+    u16                 material_buffer_size = 64;
+    // 1 for no MSAA, or 2, 4 or 8 samples
+    u8                  msaa_samples = 1;
+    GpuPreference       gpu_preference = GPU_PREFERENCE_DISCRETE;
+    // A file in which the Vulkan backend remembers the driver of the chosen GPU, so later starts load only that driver
+    // Without it, every installed driver is loaded at each start
+    String8             gpu_driver_hint_path = {};
 };
 
 #endif

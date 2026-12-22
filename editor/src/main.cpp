@@ -251,7 +251,7 @@ bool Init() {
 
     // Load textures
     String TexturePath;
-    auto& CliArgs = kraft::Engine::GetCommandLineArgs();
+    auto&  CliArgs = kraft::Engine::GetCommandLineArgs();
     if (CliArgs.Length > 1) {
         // Try loading the texture from the command line args
         String FilePath = CliArgs[1];
@@ -261,8 +261,8 @@ bool Init() {
         }
     }
 
-    kraft::Entity WorldRoot = EditorState::Ptr->CurrentWorld->GetRoot();
-    kraft::Entity GlobalLightEntity = EditorState::Ptr->CurrentWorld->CreateEntity("GlobalLight", WorldRoot);
+    kraft::Entity          WorldRoot = EditorState::Ptr->CurrentWorld->GetRoot();
+    kraft::Entity          GlobalLightEntity = EditorState::Ptr->CurrentWorld->CreateEntity("GlobalLight", WorldRoot);
     kraft::LightComponent& GlobalLight = GlobalLightEntity.AddComponent<kraft::LightComponent>();
     GlobalLight.LightColor = kraft::Vec4f{1.0f, 1.0f, 1.0f, 1.0f};
     GlobalLightEntity.GetComponent<TransformComponent>().SetPosition({38.0f, 38.0f, 54.0f});
@@ -278,7 +278,7 @@ bool Init() {
 #endif
 
     Entity plane = EditorState::Ptr->CurrentWorld->CreateEntity("plane", WorldRoot);
-    auto& mesh = plane.AddComponent<MeshComponent>();
+    auto&  mesh = plane.AddComponent<MeshComponent>();
     mesh.DrawData = GeometrySystem::GetDefaultGeometry()->DrawData;
     mesh.MaterialInstance = MaterialSystem::CreateMaterialFromFile(S("res/materials/plane.kmt"));
     plane.GetComponent<TransformComponent>().SetTransform(Vec3fZero, {DegToRadians(-90.0f), 0.0f, 0.0f}, Vec3f(100.0f));
@@ -299,7 +299,7 @@ bool Init() {
 
             EditorState::Ptr->SelectedEntity = VikingRoomMeshParent.EntityHandle;
             for (int i = 0; i < VikingRoom->SubMeshes.Length; i++) {
-                kraft::Entity TestMesh = EditorState::Ptr->CurrentWorld->CreateEntity(VikingRoom->NodeHierarchy[VikingRoom->SubMeshes[i].NodeIdx].Name, VikingRoomMeshParent);
+                kraft::Entity  TestMesh = EditorState::Ptr->CurrentWorld->CreateEntity(VikingRoom->NodeHierarchy[VikingRoom->SubMeshes[i].NodeIdx].Name, VikingRoomMeshParent);
                 MeshComponent& Mesh = TestMesh.AddComponent<MeshComponent>();
                 Mesh.DrawData = VikingRoom->SubMeshes[i].Geometry->DrawData;
                 Mesh.MaterialInstance = kraft::MaterialSystem::CreateMaterialFromFile(S("res/materials/simple_3d.kmt"));
@@ -406,7 +406,7 @@ bool Init() {
     EditorState::Ptr->SelectedEntity = MeshParent.EntityHandle;
     MeshParent.GetComponent<TransformComponent>().SetScale({20.0f, 20.0f, 20.0f});
     for (int i = 0; i < RogueSkeleton->SubMeshes.Length; i++) {
-        kraft::Entity TestMesh = EditorState::Ptr->CurrentWorld->CreateEntity(RogueSkeleton->NodeHierarchy[RogueSkeleton->SubMeshes[i].NodeIdx].Name, MeshParent);
+        kraft::Entity  TestMesh = EditorState::Ptr->CurrentWorld->CreateEntity(RogueSkeleton->NodeHierarchy[RogueSkeleton->SubMeshes[i].NodeIdx].Name, MeshParent);
         MeshComponent& Mesh = TestMesh.AddComponent<MeshComponent>();
         Mesh.DrawData = RogueSkeleton->SubMeshes[i].Geometry->DrawData;
         Mesh.MaterialInstance = kraft::MaterialSystem::CreateMaterialFromFile(S("res/materials/simple_3d.kmt"));
@@ -465,10 +465,10 @@ void Update(f64 deltaTime) {
 
     // KINFO("%f ms", kraft::Platform::GetElapsedTime());
     kraft::Camera& Camera = EditorState::Ptr->CurrentWorld->Camera;
-    f32 SpeedBoost = kraft::InputSystem::IsKeyDown(kraft::Keys::KEY_LEFT_SHIFT) ? 2.0f : 1.0f;
+    f32            SpeedBoost = kraft::InputSystem::IsKeyDown(kraft::Keys::KEY_LEFT_SHIFT) ? 2.0f : 1.0f;
     // if (!kraft::InputSystem::IsMouseButtonDown(kraft::MouseButtons::MOUSE_BUTTON_RIGHT))
     {
-        f32 Speed = SpeedBoost * 50.f * deltaTime;
+        f32          Speed = SpeedBoost * 50.f * deltaTime;
         kraft::Vec3f direction = kraft::Vec3fZero;
         if (kraft::InputSystem::IsKeyDown(kraft::Keys::KEY_UP) || kraft::InputSystem::IsKeyDown(kraft::Keys::KEY_W)) {
             if (Camera.ProjectionType == kraft::CameraProjectionType::Orthographic) {
@@ -613,10 +613,11 @@ void Shutdown() {
     GlobalAppState.ImGuiRenderer.Destroy();
 }
 
-struct ObjectPickingDrawData {
+struct ObjectPickingDrawData
+{
     kraft::Mat4f Model;
     kraft::Vec2f MousePosition;
-    u32 EntityId;
+    u32          EntityId;
 } DummyDrawData;
 
 void Run() {
@@ -716,9 +717,10 @@ void Run() {
 #define KRAFT_USE_WINMAIN 0
 #endif
 
-struct Str {
+struct Str
+{
     const char* Data;
-    u64 Length;
+    u64         Length;
 
     constexpr Str(const char* Data, u64 Length) {
         this->Data = Data;
@@ -740,7 +742,7 @@ int main(int argc, char** argv)
 #endif
 {
 #if KRAFT_USE_WINMAIN
-    int argc = __argc;
+    int    argc = __argc;
     char** argv = __argv;
 #endif
 
@@ -757,8 +759,8 @@ int main(int argc, char** argv)
 
     auto Window = kraft::CreateWindow("KraftEditor", 1280, 768);
     auto Renderer = kraft::CreateRenderer({
-        .Backend = kraft::RENDERER_BACKEND_TYPE_VULKAN,
-        .MaterialBufferSize = 64,
+        .backend = kraft::RENDERER_BACKEND_TYPE_VULKAN,
+        .material_buffer_size = 64,
     });
 
     Window->Maximize();

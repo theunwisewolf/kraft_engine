@@ -8,6 +8,11 @@
 #include <kraft_includes.h>
 #include <kraft_types.h>
 
+#if defined(KRAFT_PLATFORM_WINDOWS)
+#include <dxgi.h>
+#pragma comment(lib, "dxgi")
+#endif
+
 #define KRAFT_VK_CHECK(expression)                                                                                                                                                                     \
     do {                                                                                                                                                                                               \
         KRAFT_ASSERT(expression == VK_SUCCESS)                                                                                                                                                         \
@@ -27,9 +32,9 @@
 // Names a Vulkan object for graphics debuggers; does nothing when the instance has no debug utils
 #define KRAFT_RENDERER_SET_OBJECT_NAME(object, type, name)                                                                                                                                             \
     do {                                                                                                                                                                                               \
-        kraft::r::VulkanContext* naming_context = kraft::r::VulkanRendererBackend::Context();                                                                                                          \
-        if (naming_context->SetObjectName) {                                                                                                                                                           \
-            naming_context->SetObjectName((u64)(object), type, name);                                                                                                                                  \
+        kraft::r::VulkanContext* ctx = kraft::r::VulkanRendererBackend::Context();                                                                                                                     \
+        if (ctx->SetObjectName) {                                                                                                                                                                      \
+            ctx->SetObjectName((u64)(object), type, name);                                                                                                                                             \
         }                                                                                                                                                                                              \
     } while (0)
 #else
@@ -248,10 +253,10 @@ struct VulkanContext
     // associate a fence with each image and before rendering begins,
     // just wait on the acquired image's corresponding fence. This works
     // both on Mac and Windows. Maybe I am doing something wrong.
-    VulkanFence** in_flight_image_to_fence_map;
-    VkSemaphore*  image_available_semaphores;
-    VkSemaphore*  render_complete_semaphores;
-    u32           current_swapchain_image_index;
+    VulkanFence**         in_flight_image_to_fence_map;
+    VkSemaphore*          image_available_semaphores;
+    VkSemaphore*          render_complete_semaphores;
+    u32                   current_swapchain_image_index;
 
 #ifdef KRAFT_RENDERER_DEBUG
     VkDebugUtilsMessengerEXT debug_messenger;
@@ -278,6 +283,12 @@ struct VulkanPhysicalDeviceRequirements
     bool         depth_buffer;
     u16          device_extensions_count;
     const char** device_extensions;
+
+    GpuPreference gpu_preference;
+    // The LUID of the GPU the window's monitor is connected to, for GPU_PREFERENCE_DISPLAY
+    // has_display_luid is false where that isn't known
+    bool          has_display_luid;
+    u8            display_luid[VK_LUID_SIZE];
 };
 
 struct VulkanShader
@@ -980,6 +991,53 @@ bool VulkanDeviceSupportsExtension(VulkanPhysicalDevice device, const char* exte
     return false;
 }
 
+static const char* PhysicalDeviceTypeName(VkPhysicalDeviceType type) {
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   return "discrete";
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return "integrated";
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    return "virtual";
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:            return "CPU";
+    default:                                     return "other";
+    }
+}
+
+// How well a GPU matches the preference in `requirements`; the highest score is chosen
+// A GPU of the preferred kind scores 1000; any other follows the order discrete, integrated, virtual, CPU
+static i32 ScorePhysicalDevice(VkPhysicalDevice device, const VulkanPhysicalDeviceRequirements* requirements) {
+    VkPhysicalDeviceIDProperties id_properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2  properties = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    properties.pNext = &id_properties;
+    vkGetPhysicalDeviceProperties2(device, &properties);
+
+    VkPhysicalDeviceType type = properties.properties.deviceType;
+    switch (requirements->gpu_preference) {
+    case GPU_PREFERENCE_INTEGRATED: {
+        if (type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+            return 1000;
+        }
+    } break;
+    case GPU_PREFERENCE_DISPLAY: {
+        if (requirements->has_display_luid && id_properties.deviceLUIDValid && MemCmp(id_properties.deviceLUID, requirements->display_luid, VK_LUID_SIZE) == 0) {
+            return 1000;
+        }
+    } break;
+    case GPU_PREFERENCE_SOFTWARE: {
+        if (type == VK_PHYSICAL_DEVICE_TYPE_CPU) {
+            return 1000;
+        }
+    } break;
+    case GPU_PREFERENCE_DISCRETE: break;
+    }
+
+    switch (type) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:   return 400;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 300;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:    return 200;
+    case VK_PHYSICAL_DEVICE_TYPE_CPU:            return 100;
+    default:                                     return 50;
+    }
+}
+
 bool VulkanSelectPhysicalDevice(ArenaAllocator* arena, VulkanContext* context, VulkanPhysicalDeviceRequirements* requirements, VulkanPhysicalDevice* out = 0) {
     context->physical_device = {};
 
@@ -991,7 +1049,7 @@ bool VulkanSelectPhysicalDevice(ArenaAllocator* arena, VulkanContext* context, V
     }
 
     // The device lists are only needed here; `arena` keeps the chosen device's surface formats and present modes
-    TempArena scratch = ScratchBegin(&arena, 1);
+    TempArena         scratch = ScratchBegin(&arena, 1);
     VkPhysicalDevice* physical_devices = ArenaPushArray(scratch.arena, VkPhysicalDevice, device_count);
     KRAFT_VK_CHECK(vkEnumeratePhysicalDevices(context->instance, &device_count, physical_devices));
 
@@ -1067,20 +1125,23 @@ bool VulkanSelectPhysicalDevice(ArenaAllocator* arena, VulkanContext* context, V
         return false;
     }
 
-    // Try to pick a discrete gpu, if possible
-    context->physical_device = suitable_physical_devices[0];
-    for (int i = 1; i < suitable_physical_devices_count; i++) {
-        if (suitable_physical_devices[i].properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) {
+    // The GPU that best matches the app's preference; the first one found wins a tie
+    i32 best_score = -1;
+    for (int i = 0; i < suitable_physical_devices_count; i++) {
+        i32 score = ScorePhysicalDevice(suitable_physical_devices[i].handle, requirements);
+        if (score > best_score) {
+            best_score = score;
             context->physical_device = suitable_physical_devices[i];
-            break;
         }
     }
 
     // Print some nice info about our physical device
     KINFO(
-        "Selected device: %s [Dedicated GPU = %s]",
+        "Selected device: %s (%s); %d of %d GPUs are suitable",
         context->physical_device.properties.deviceName,
-        context->physical_device.properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? "true" : "false"
+        PhysicalDeviceTypeName(context->physical_device.properties.deviceType),
+        suitable_physical_devices_count,
+        device_count
     );
 
     KINFO(
@@ -1445,7 +1506,7 @@ void VulkanCreateSwapchain(VulkanContext* context, u32 width, u32 height, bool e
     // MSAA
     // Figure out the sample count and create the required targets
     {
-        u8                 requested = context->options->MSAASamples;
+        u8                 requested = context->options->msaa_samples;
         VkSampleCountFlags supported = context->physical_device.properties.limits.framebufferColorSampleCounts & context->physical_device.properties.limits.framebufferDepthSampleCounts;
 
         VkSampleCountFlagBits msaa = VK_SAMPLE_COUNT_1_BIT;
@@ -1515,7 +1576,7 @@ void VulkanDestroySwapchain(VulkanContext* context) {
 
 void VulkanRecreateSwapchain(VulkanContext* context) {
     VulkanDestroySwapchain(context);
-    VulkanCreateSwapchain(context, context->framebuffer_width, context->framebuffer_height, context->options->VSync);
+    VulkanCreateSwapchain(context, context->framebuffer_width, context->framebuffer_height, context->options->vsync);
 }
 
 bool VulkanAcquireNextImageIndex(VulkanContext* context, u64 timeout_nanoseconds, VkSemaphore image_available_semaphore, VkFence fence, u32* out) {
@@ -1964,24 +2025,9 @@ static void DestroyInstance() {
     }
 }
 
-bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* renderer_options) {
-    // volk loads the Vulkan loader, which a machine without a Vulkan driver doesn't have
-    VkResult result = volkInitialize();
-    if (result != VK_SUCCESS) {
-        KERROR("[VulkanRendererBackend::Init]: Vulkan isn't installed (volkInitialize returned %d)", result);
-        return false;
-    }
-
-    g_context = VulkanContext{
-        .options = renderer_options,
-    };
-
-    g_resource_manager = ResourceManager;
-
-    g_context.allocation_callbacks = nullptr;
-    g_context.framebuffer_width = Platform::GetWindow()->Width;
-    g_context.framebuffer_height = Platform::GetWindow()->Height;
-
+// Creates the instance, and in debug builds the debug messenger
+// Logs and returns false when vkCreateInstance fails, with g_context.instance left null
+static bool CreateInstance() {
     VkApplicationInfo app_info = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app_info.apiVersion = VK_API_VERSION_1_3;
     app_info.pApplicationName = "kraft_vk_app";
@@ -2035,10 +2081,10 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     instance_create_info.enabledLayerCount = instance_layer_count;
     instance_create_info.ppEnabledLayerNames = instance_layers;
 
-    result = vkCreateInstance(&instance_create_info, g_context.allocation_callbacks, &g_context.instance);
+    VkResult result = vkCreateInstance(&instance_create_info, g_context.allocation_callbacks, &g_context.instance);
     if (result != VK_SUCCESS) {
         KERROR("[VulkanRendererBackend::Init]: vkCreateInstance failed with %d", result);
-        g_context = {};
+        g_context.instance = 0;
         return false;
     }
 
@@ -2068,6 +2114,266 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     }
 #endif
 
+    return true;
+}
+
+// Creates the surface for the platform window
+// Logs and returns false when it fails, with g_context.surface left null
+static bool CreateWindowSurface() {
+    GLFWwindow* window = Platform::GetWindow()->PlatformWindowHandle;
+    VkResult    result = glfwCreateWindowSurface(g_context.instance, window, g_context.allocation_callbacks, &g_context.surface);
+    if (result != VK_SUCCESS) {
+        KERROR("Couldn't create a surface for the window (%d)", result);
+        g_context.surface = 0;
+        return false;
+    }
+
+    KSUCCESS("Successfully created VkSurface");
+    return true;
+}
+
+#if defined(KRAFT_PLATFORM_WINDOWS)
+// The most Vulkan drivers looked at when finding which one serves the preferred GPU
+#define KRAFT_VULKAN_MAX_DRIVERS 16
+
+// Finds the LUID of the GPU whose outputs include the monitor the window is on
+// Returns false when no GPU claims that monitor
+static bool FindDisplayAdapterLuid(u8 out_luid[VK_LUID_SIZE]) {
+    HWND     window = glfwGetWin32Window(Platform::GetWindow()->PlatformWindowHandle);
+    HMONITOR monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST);
+
+    IDXGIFactory1* factory = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void**)&factory))) {
+        return false;
+    }
+
+    bool           found = false;
+    IDXGIAdapter1* adapter = nullptr;
+    for (UINT adapter_index = 0; !found && factory->EnumAdapters1(adapter_index, &adapter) != DXGI_ERROR_NOT_FOUND; adapter_index++) {
+        IDXGIOutput* output = nullptr;
+        for (UINT output_index = 0; !found && adapter->EnumOutputs(output_index, &output) != DXGI_ERROR_NOT_FOUND; output_index++) {
+            DXGI_OUTPUT_DESC   output_desc = {};
+            DXGI_ADAPTER_DESC1 adapter_desc = {};
+            if (SUCCEEDED(output->GetDesc(&output_desc)) && output_desc.Monitor == monitor && SUCCEEDED(adapter->GetDesc1(&adapter_desc))) {
+                MemCpy(out_luid, &adapter_desc.AdapterLuid, VK_LUID_SIZE);
+                found = true;
+            }
+
+            output->Release();
+        }
+
+        adapter->Release();
+    }
+
+    factory->Release();
+    return found;
+}
+
+// Adds the manifests of the drivers listed under a Khronos registry key, skipping duplicates
+// Drivers installed by an installer are listed here; a value of 0 means the driver is enabled
+static u32 CollectKhronosDriverManifests(ArenaAllocator* arena, HKEY root, String8* manifests, u32 count, u32 capacity) {
+    HKEY key = nullptr;
+    if (RegOpenKeyExA(root, "SOFTWARE\\Khronos\\Vulkan\\Drivers", 0, KEY_READ, &key) != ERROR_SUCCESS) {
+        return count;
+    }
+
+    for (DWORD index = 0; count < capacity; index++) {
+        char  name[1024];
+        DWORD name_length = sizeof(name);
+        DWORD type = 0;
+        u8    data[8];
+        DWORD data_size = sizeof(data);
+        if (RegEnumValueA(key, index, name, &name_length, nullptr, &type, data, &data_size) != ERROR_SUCCESS) {
+            break;
+        }
+
+        if (data_size == 4 && *(u32*)data != 0) {
+            continue;
+        }
+
+        manifests[count++] = StringCopy(arena, String8FromPtrAndLength((u8*)name, name_length));
+    }
+
+    RegCloseKey(key);
+    return count;
+}
+
+// Adds the manifests that display adapters name, skipping duplicates
+// Drivers installed through the driver store register here, one subkey per adapter, with one path or several
+static u32 CollectAdapterDriverManifests(ArenaAllocator* arena, String8* manifests, u32 count, u32 capacity) {
+    HKEY class_key = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}", 0, KEY_READ, &class_key) != ERROR_SUCCESS) {
+        return count;
+    }
+
+    for (DWORD index = 0; count < capacity; index++) {
+        char  subkey_name[256];
+        DWORD subkey_length = sizeof(subkey_name);
+        if (RegEnumKeyExA(class_key, index, subkey_name, &subkey_length, nullptr, nullptr, nullptr, nullptr) != ERROR_SUCCESS) {
+            break;
+        }
+
+        HKEY adapter_key = nullptr;
+        if (RegOpenKeyExA(class_key, subkey_name, 0, KEY_READ, &adapter_key) != ERROR_SUCCESS) {
+            continue;
+        }
+
+        char  paths[2048] = {};
+        DWORD paths_size = sizeof(paths) - 1;
+        DWORD type = 0;
+        if (RegQueryValueExA(adapter_key, "VulkanDriverName", nullptr, &type, (u8*)paths, &paths_size) == ERROR_SUCCESS) {
+            u64 offset = 0;
+            while (offset < paths_size && paths[offset] != 0 && count < capacity) {
+                String8 path = String8FromCString(paths + offset);
+                bool    listed = false;
+                for (u32 existing = 0; existing < count && !listed; existing++) {
+                    listed = StringEqual(manifests[existing], path);
+                }
+
+                if (!listed) {
+                    manifests[count++] = StringCopy(arena, path);
+                }
+
+                offset += path.count + 1;
+            }
+        }
+
+        RegCloseKey(adapter_key);
+    }
+
+    RegCloseKey(class_key);
+    return count;
+}
+
+// Points the Vulkan loader at one driver manifest, or back at every installed driver when manifest is empty
+// The loader reads VK_DRIVER_FILES each time an instance is created
+static void SetVulkanDriverFilter(String8 manifest) {
+    if (manifest.count == 0) {
+        SetEnvironmentVariableA("VK_DRIVER_FILES", nullptr);
+        return;
+    }
+
+    TempArena scratch = ScratchBegin(nullptr, 0);
+    SetEnvironmentVariableA("VK_DRIVER_FILES", (const char*)StringCopy(scratch.arena, manifest).ptr);
+    ScratchEnd(scratch);
+}
+
+// Reads the driver manifest remembered in the hint file at `path`
+// The file holds the manifest's path on one line and the preference it was chosen for on the next
+// Returns an empty string when there's no hint, it was chosen for another preference, or the manifest is gone
+static String8 ReadVulkanDriverHint(ArenaAllocator* arena, String8 path, GpuPreference preference) {
+    TempArena scratch = ScratchBegin(&arena, 1);
+    String8   manifest = {};
+    buffer    contents = fs::FileExists(path) ? fs::ReadAllBytes(scratch.arena, path) : buffer{};
+    if (contents.ptr && contents.count > 2) {
+        u64 split = 0;
+        while (split < contents.count && contents.ptr[split] != '\n') {
+            split++;
+        }
+
+        u32 stored_preference = split + 1 < contents.count ? (u32)(contents.ptr[split + 1] - '0') : 0xffffffff;
+        if (stored_preference == (u32)preference && split > 0) {
+            manifest = StringCopy(arena, String8FromPtrAndLength(contents.ptr, split));
+        }
+    }
+
+    ScratchEnd(scratch);
+
+    if (manifest.count > 0 && !fs::FileExists(manifest)) {
+        manifest = {};
+    }
+
+    return manifest;
+}
+
+static void WriteVulkanDriverHint(String8 path, String8 manifest, GpuPreference preference) {
+    TempArena      scratch = ScratchBegin(nullptr, 0);
+    String8        contents = StringFormat(scratch.arena, "%S\n%u\n", manifest, (u32)preference);
+    fs::FileHandle file = {};
+    if (fs::OpenFile(path, fs::FILE_OPEN_MODE_WRITE, true, &file)) {
+        fs::WriteFile(&file, contents.ptr, contents.count);
+        fs::CloseFile(&file);
+    } else {
+        KWARN("[VulkanRendererBackend::Init]: Couldn't write the GPU driver hint to %S", path);
+    }
+
+    ScratchEnd(scratch);
+}
+
+// Finds the driver whose GPU scores best for the preference in `requirements`, with a throwaway instance per driver
+// Scores on device type and LUID alone, since there's no surface yet; Init still checks the GPU can draw to the window
+// Returns an empty string when there's at most one driver, since there's nothing to choose between
+static String8 DiscoverVulkanDriverManifest(ArenaAllocator* arena, const VulkanPhysicalDeviceRequirements* requirements) {
+    TempArena scratch = ScratchBegin(&arena, 1);
+    String8   manifests[KRAFT_VULKAN_MAX_DRIVERS];
+    u32       manifest_count = CollectKhronosDriverManifests(scratch.arena, HKEY_LOCAL_MACHINE, manifests, 0, KRAFT_VULKAN_MAX_DRIVERS);
+    manifest_count = CollectKhronosDriverManifests(scratch.arena, HKEY_CURRENT_USER, manifests, manifest_count, KRAFT_VULKAN_MAX_DRIVERS);
+    manifest_count = CollectAdapterDriverManifests(scratch.arena, manifests, manifest_count, KRAFT_VULKAN_MAX_DRIVERS);
+
+    String8 best = {};
+    i32     best_score = -1;
+    for (u32 i = 0; manifest_count > 1 && i < manifest_count; i++) {
+        SetVulkanDriverFilter(manifests[i]);
+
+        VkApplicationInfo app_info = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app_info.apiVersion = VK_API_VERSION_1_3;
+        VkInstanceCreateInfo instance_create_info = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        instance_create_info.pApplicationInfo = &app_info;
+
+        VkInstance probe = VK_NULL_HANDLE;
+        if (vkCreateInstance(&instance_create_info, nullptr, &probe) != VK_SUCCESS) {
+            continue;
+        }
+
+        volkLoadInstanceOnly(probe);
+
+        u32 device_count = 0;
+        vkEnumeratePhysicalDevices(probe, &device_count, nullptr);
+        TempArena         devices_scratch = TempBegin(scratch.arena);
+        VkPhysicalDevice* devices = ArenaPushArray(scratch.arena, VkPhysicalDevice, device_count);
+        vkEnumeratePhysicalDevices(probe, &device_count, devices);
+        for (u32 j = 0; j < device_count; j++) {
+            i32 score = ScorePhysicalDevice(devices[j], requirements);
+            if (score > best_score) {
+                best_score = score;
+                best = manifests[i];
+            }
+        }
+
+        TempEnd(devices_scratch);
+        vkDestroyInstance(probe, nullptr);
+    }
+
+    SetVulkanDriverFilter({});
+    best = StringCopy(arena, best);
+    ScratchEnd(scratch);
+
+    if (best.count > 0) {
+        KINFO("[VulkanRendererBackend::Init]: Of %u Vulkan drivers, %S serves the preferred GPU", manifest_count, best);
+    }
+
+    return best;
+}
+#endif
+
+bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* renderer_options) {
+    // volk loads the Vulkan loader, which a machine without a Vulkan driver doesn't have
+    VkResult result = volkInitialize();
+    if (result != VK_SUCCESS) {
+        KERROR("[VulkanRendererBackend::Init]: Vulkan isn't installed (volkInitialize returned %d)", result);
+        return false;
+    }
+
+    g_context = VulkanContext{
+        .options = renderer_options,
+    };
+
+    g_resource_manager = ResourceManager;
+
+    g_context.allocation_callbacks = nullptr;
+    g_context.framebuffer_width = Platform::GetWindow()->Width;
+    g_context.framebuffer_height = Platform::GetWindow()->Height;
+
     // TODO: These requirements should come from a config or something
     VulkanPhysicalDeviceRequirements requirements = {};
     requirements.compute = true;
@@ -2082,20 +2388,62 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
 
     requirements.device_extensions[0] = VK_KHR_SWAPCHAIN_EXTENSION_NAME;
     requirements.device_extensions[1] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
+    requirements.gpu_preference = renderer_options->gpu_preference;
 
-    GLFWwindow* window = Platform::GetWindow()->PlatformWindowHandle;
-    result = glfwCreateWindowSurface(g_context.instance, window, g_context.allocation_callbacks, &g_context.surface);
-    if (result != VK_SUCCESS) {
-        KERROR("Couldn't create a surface for the window (%d)", result);
-        DestroyInstance();
-        g_context = {};
-        return false;
+#if defined(KRAFT_PLATFORM_WINDOWS)
+    if (requirements.gpu_preference == GPU_PREFERENCE_DISPLAY) {
+        requirements.has_display_luid = FindDisplayAdapterLuid(requirements.display_luid);
+        if (!requirements.has_display_luid) {
+            KWARN("[VulkanRendererBackend::Init]: Couldn't tell which GPU the window's monitor is on, so a discrete GPU is preferred");
+        }
     }
 
-    KSUCCESS("Successfully created VkSurface");
+    // With a hint file, the loader loads only the preferred GPU's driver: the one remembered there, or else the one found now
+    TempArena driver_scratch = ScratchBegin(&arena, 1);
+    String8   driver_hint_path = renderer_options->gpu_driver_hint_path;
+    String8   driver_manifest = {};
+    bool      driver_discovered = false;
+    if (driver_hint_path.count > 0) {
+        driver_manifest = ReadVulkanDriverHint(driver_scratch.arena, driver_hint_path, requirements.gpu_preference);
+        if (driver_manifest.count == 0) {
+            driver_manifest = DiscoverVulkanDriverManifest(driver_scratch.arena, &requirements);
+            driver_discovered = driver_manifest.count > 0;
+        }
 
-    // Logs why when no GPU can draw to the window
-    if (!VulkanSelectPhysicalDevice(arena, &g_context, &requirements)) {
+        SetVulkanDriverFilter(driver_manifest);
+    }
+#else
+    String8 driver_manifest = {};
+#endif
+
+    // Each step logs why it fails, and VulkanSelectPhysicalDevice fails when no GPU can draw to the window
+    // When only one driver was loaded, a failure gets a second attempt with every driver, and the hint is dropped
+    bool device_selected = false;
+    for (u32 attempt = 0; attempt < 2 && !device_selected; attempt++) {
+        device_selected = CreateInstance() && CreateWindowSurface() && VulkanSelectPhysicalDevice(arena, &g_context, &requirements);
+        if (!device_selected && attempt == 0 && driver_manifest.count > 0) {
+            KWARN("[VulkanRendererBackend::Init]: Starting with only the driver %S failed, so every driver is looked at", driver_manifest);
+            DestroyInstance();
+#if defined(KRAFT_PLATFORM_WINDOWS)
+            SetVulkanDriverFilter({});
+            fs::RemoveFile(driver_hint_path);
+            driver_discovered = false;
+#endif
+            driver_manifest = {};
+        } else if (!device_selected) {
+            break;
+        }
+    }
+
+#if defined(KRAFT_PLATFORM_WINDOWS)
+    if (device_selected && driver_discovered) {
+        WriteVulkanDriverHint(driver_hint_path, driver_manifest, requirements.gpu_preference);
+    }
+
+    ScratchEnd(driver_scratch);
+#endif
+
+    if (!device_selected) {
         DestroyInstance();
         g_context = {};
         return false;
@@ -2115,7 +2463,7 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     // Create all rendering resources
     //
 
-    VulkanCreateSwapchain(&g_context, g_context.framebuffer_width, g_context.framebuffer_height, g_context.options->VSync);
+    VulkanCreateSwapchain(&g_context, g_context.framebuffer_width, g_context.framebuffer_height, g_context.options->vsync);
 
     // After the swapchain exists, since its image format is chosen when it's created
     PhysicalDeviceFormatSpecs format_specs;

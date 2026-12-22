@@ -496,8 +496,8 @@ int main(int argc, char** argv) {
     // auto Window = CreateWindow("SampleApp", 1280, 768);
     auto window = CreateWindow({.Title = "TextDrawing", .Width = 1280, .Height = 768, .StartMaximized = true});
     auto renderer = CreateRenderer({
-        .Backend = RENDERER_BACKEND_TYPE_VULKAN,
-        .MaterialBufferSize = 32,
+        .backend = RENDERER_BACKEND_TYPE_VULKAN,
+        .material_buffer_size = 32,
     });
 
     if (!renderer) {

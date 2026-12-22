@@ -33,7 +33,7 @@ AlignConsecutiveMacros: false
 AlignConsecutiveDeclarations:
   Enabled: true
   AcrossEmptyLines: false
-  AcrossComments: false
+  AcrossComments: true
   AlignFunctionDeclarations: false
   AlignFunctionPointers: false
 AlignConsecutiveAssignments: false

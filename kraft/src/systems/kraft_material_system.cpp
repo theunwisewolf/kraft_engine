@@ -21,8 +21,8 @@ void MaterialSystem::Init(const RendererOptions& options) {
 
     material_system_state = ArenaPush(arena, MaterialSystemState);
     material_system_state->arena = arena;
-    material_system_state->material_buffer_size = options.MaterialBufferSize;
-    material_system_state->max_materials_count = options.MaxMaterials;
+    material_system_state->material_buffer_size = options.material_buffer_size;
+    material_system_state->max_materials_count = options.max_materials;
     material_system_state->materials_buffer = ArenaPushArray(arena, u8, material_system_state->material_buffer_size * material_system_state->max_materials_count);
     material_system_state->material_references = ArenaPushArray(arena, MaterialReference, material_system_state->max_materials_count);
 }
