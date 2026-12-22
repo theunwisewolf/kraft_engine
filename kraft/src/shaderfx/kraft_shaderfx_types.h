@@ -41,7 +41,7 @@ namespace ResourceBindingType {
 enum Enum
 {
     Local,
-    Global
+    Global,
 };
 }
 
@@ -120,38 +120,30 @@ struct VariantDefinition
 struct ShaderEffect
 {
     String8 name;
-    
+
     // Path of the .kfx source
     // The parser reads it from its input
     // LoadShaderFX rebuilds it from the folder of the .bkfx it loaded
     String8 resource_path;
 
-    u32                     vertex_layout_count;
-    VertexLayoutDefinition* vertex_layouts;
-
+    u32                         vertex_layout_count;
+    VertexLayoutDefinition*     vertex_layouts;
     u32                         local_resource_count;
     ResourceBindingsDefinition* local_resources;
-
     u32                         global_resource_count;
     ResourceBindingsDefinition* global_resources;
-
-    u32                       constant_buffer_count;
-    ConstantBufferDefinition* constant_buffers;
-
-    u32                      uniform_buffer_count;
-    UniformBufferDefinition* uniform_buffers;
-
-    u32                      storage_buffer_count;
-    UniformBufferDefinition* storage_buffers;
-
-    u32                      render_state_count;
-    RenderStateDefinition*   render_states;
-
-    u32                      code_fragment_count;
-    ShaderCodeFragment*      code_fragments;
-
-    u32                      variant_count;
-    VariantDefinition*       variants;
+    u32                         constant_buffer_count;
+    ConstantBufferDefinition*   constant_buffers;
+    u32                         uniform_buffer_count;
+    UniformBufferDefinition*    uniform_buffers;
+    u32                         storage_buffer_count;
+    UniformBufferDefinition*    storage_buffers;
+    u32                         render_state_count;
+    RenderStateDefinition*      render_states;
+    u32                         code_fragment_count;
+    ShaderCodeFragment*         code_fragments;
+    u32                         variant_count;
+    VariantDefinition*          variants;
 };
 
 } // namespace kraft::shaderfx

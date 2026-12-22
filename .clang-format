@@ -8,7 +8,13 @@ ContinuationIndentWidth: 4
 AccessModifierOffset: -4
 
 # Braces always on same line (rustfmt style)
-BreakBeforeBraces: Attach
+# BreakBeforeBraces: Attach
+BreakBeforeBraces: Custom
+BraceWrapping:
+  AfterStruct: true
+  AfterClass: true
+  AfterUnion: true
+  AfterEnum: true
 AllowShortFunctionsOnASingleLine: Empty
 AllowShortBlocksOnASingleLine: Empty
 AllowShortIfStatementsOnASingleLine: Never
@@ -24,7 +30,12 @@ AlignConsecutiveShortCaseStatements:
 
 # No alignment gymnastics
 AlignConsecutiveMacros: false
-AlignConsecutiveDeclarations: false
+AlignConsecutiveDeclarations:
+  Enabled: true
+  AcrossEmptyLines: false
+  AcrossComments: false
+  AlignFunctionDeclarations: false
+  AlignFunctionPointers: false
 AlignConsecutiveAssignments: false
 AlignOperands: true
 AlignAfterOpenBracket: BlockIndent
