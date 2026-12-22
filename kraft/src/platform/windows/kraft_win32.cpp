@@ -97,6 +97,7 @@ static void LogLastError() {
 bool Platform::Init(struct EngineConfig* config) {
     State = (PlatformState*)Malloc(sizeof(PlatformState), false);
     MemZero(State, sizeof(PlatformState));
+    CrashFilenameFromConfig(config);
 
     QueryPerformanceFrequency(&s_ClockFrequency);
     QueryPerformanceCounter(&s_StartTime);
@@ -313,16 +314,16 @@ void Platform::ConsoleResetFormatting() {
     SetConsoleTextAttribute(s_ConsoleErrorHandle, s_ConsoleErrorScreenBufferInfo.wAttributes);
 }
 
-bool Platform::RandomBytes(void* Out, u64 Count) {
-    u8* Bytes = (u8*)Out;
-    while (Count > 0) {
-        ULONG Chunk = Count > 0x40000000ull ? 0x40000000ul : (ULONG)Count;
-        if (BCryptGenRandom(nullptr, Bytes, Chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
+bool Platform::RandomBytes(void* out, u64 count) {
+    u8* bytes = (u8*)out;
+    while (count > 0) {
+        ULONG chunk = count > 0x40000000ull ? 0x40000000ul : (ULONG)count;
+        if (BCryptGenRandom(nullptr, bytes, chunk, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0) {
             return false;
         }
 
-        Bytes += Chunk;
-        Count -= Chunk;
+        bytes += chunk;
+        count -= chunk;
     }
 
     return true;
@@ -356,17 +357,14 @@ u64 Platform::TimeNowNS() {
 
     GetSystemTimePreciseAsFileTime(&ft);
 
-    // Convert FILETIME (100-ns intervals since Jan 1 1601) into a 64-bit value
+    // FILETIME counts 100-ns ticks since 1601; this turns it into nanoseconds since 1970
     uli.LowPart = ft.dwLowDateTime;
     uli.HighPart = ft.dwHighDateTime;
 
-    // Subtract the difference between 1601 and 1970 in 100-ns ticks:
-    //   369 years + 89 leap days = 11644473600 seconds -> 11644473600 * 10^7 = 116444736000000000 (100-ns units)
+    // 1601 to 1970 is 11644473600 seconds (369 years and 89 leap days), here in 100-ns ticks
     const u64 EPOCH_DIFF = 116444736000000000ULL;
     uli.QuadPart -= EPOCH_DIFF;
 
-    // Now uli.QuadPart is the number of 100-ns ticks since 1970
-    // Multiply by 100 to get nanoseconds
     return (u64)(uli.QuadPart * 100);
 }
 
@@ -390,13 +388,15 @@ f64 Platform::GetElapsedTime() {
 
     LARGE_INTEGER elapsed;
     elapsed.QuadPart = now.QuadPart - s_StartTime.QuadPart;
-    elapsed.QuadPart *= 1000; // Convert to ms to preserve precision
+
+    // Milliseconds, multiplied before dividing so no precision is lost
+    elapsed.QuadPart *= 1000;
 
     return (f64)((f64)elapsed.QuadPart / (f64)s_ClockFrequency.QuadPart);
 }
 
-void Platform::SleepMilliseconds(uint64_t Milliseconds) {
-    Sleep((DWORD)Milliseconds);
+void Platform::SleepMilliseconds(u64 milliseconds) {
+    Sleep((DWORD)milliseconds);
 }
 
 const char* Platform::GetKeyName(Keys key) {
@@ -408,8 +408,8 @@ const char* Platform::GetKeyName(Keys key) {
 #endif
 }
 
-const char* Platform::GetEnv(const char* Key) {
-    return getenv(Key);
+const char* Platform::GetEnv(const char* key) {
+    return getenv(key);
 }
 
 String8 Platform::ExecutablePath(ArenaAllocator* arena) {
@@ -477,43 +477,55 @@ u64 Platform::ProcessMemoryBytes() {
     return GetProcessMemoryInfo(GetCurrentProcess(), &basic, sizeof(basic)) ? basic.WorkingSetSize : 0;
 }
 
-// What the walk below knows about one allocation, the regions VirtualAlloc made together
+// One allocation as ProcessMemoryBreakdown walks the address space: the regions VirtualAlloc made together
 struct Win32Allocation {
     u8* base;
     u8* end;
 
-    // null until a committed region has been seen, and when that one cannot be read
+    // The first committed region; null until one is seen, or when it cannot be read
     u8* first_committed;
     DWORD type;
     bool seen_committed;
+
+    // A guard page marks a thread's stack
     bool guarded;
+
+    // Write-combined pages are graphics memory
     bool write_combined;
 };
 
-// A heap's block too big for a segment, whose heap is found from where its links lead once every one has been seen
+// A heap block too big for a heap segment, kept until every allocation has been seen, as its heap is found by
+// following its links
 struct Win32BigBlock {
     u64 header;
     u64 forward;
     u64 back;
     u64 bytes;
 
-    // -1 until its heap is known
+    // 1 when its heap is a graphics heap, 0 when not, -1 until its heap is known
     i32 graphics;
 };
 
+// What ProcessMemoryBreakdown's walk carries from one allocation to the next
 struct Win32Walk {
+    // The addresses of this process's own resident pages, in order; `next_page` is how far the walk has got
     u64* pages;
     u64 page_count;
     u64 next_page;
+
+    // The allocation that holds every thread's environment block
     u8* thread_blocks;
     HANDLE heaps[256];
     u32 heap_count;
+
+    // Big blocks waiting until their heap is known
     Win32BigBlock* blocks;
     u32 block_count;
     u32 block_capacity;
 };
 
-// The heaps there were before the graphics device, and those made while it was created and drew its first frame
+// The process's heaps at ProcessMemoryGraphicsBegin, and those made between it and ProcessMemoryGraphicsEnd
+// The app calls the two around making the graphics device and drawing its first frame, so the new heaps count as graphics
 static HANDLE g_heaps_before_graphics[256];
 static u32 g_heaps_before_graphics_count;
 static HANDLE g_graphics_heaps[64];
@@ -555,6 +567,7 @@ static int Win32CompareAddresses(const void* left, const void* right) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 
+// Whether a mapped file's path is under DriverStore, where graphics drivers live
 static bool Win32IsDriverStore(const wchar_t* path, DWORD length) {
     const wchar_t* folder = L"\\driverstore\\";
     DWORD folder_length = (DWORD)lstrlenW(folder);
@@ -571,7 +584,8 @@ static bool Win32IsDriverStore(const wchar_t* path, DWORD length) {
     return false;
 }
 
-// Windows' heaps write a signature into each segment's header, followed by the heap it belongs to
+// Whether the allocation is a heap segment, and which heap it belongs to
+// Each segment's header holds a signature, 0xFFEEFFEE at 0x10, and its heap at 0x28
 static bool Win32IsHeapSegment(Win32Allocation* allocation, u64* out_heap) {
     u8* header = allocation->first_committed;
     if (!header || header != allocation->base || *(u32*)(header + 0x10) != 0xFFEEFFEE) {
@@ -582,8 +596,9 @@ static bool Win32IsHeapSegment(Win32Allocation* allocation, u64* out_heap) {
     return true;
 }
 
-// A block too big for a segment gets a region of its own, starting a random distance in, headed by the links to its
-// heap's other such blocks, then how much of it is committed and reserved
+// Whether the allocation is a heap block too big for a segment
+// Such a block gets a region of its own, starting a random distance in, headed by links to its heap's other big
+// blocks, then how much of it is committed and reserved
 static bool Win32IsBigBlock(Win32Allocation* allocation, u64 page_size) {
     u8* header = allocation->first_committed;
     if (!header) {
@@ -599,6 +614,7 @@ static bool Win32IsBigBlock(Win32Allocation* allocation, u64 page_size) {
     return linked && reserved == (u64)(allocation->end - allocation->base) && committed > 0 && committed <= reserved && committed % page_size == 0;
 }
 
+// Adds an allocation's resident pages to the kind of memory it holds; a big block waits in `walk` until its heap is known
 static void Win32CountAllocation(Win32Walk* walk, Win32Allocation* allocation, ProcessMemoryUse* out) {
     if (!allocation->base) {
         return;
@@ -652,7 +668,9 @@ static void Win32CountAllocation(Win32Walk* walk, Win32Allocation* allocation, P
     }
 }
 
-// A big block's links lead to its heap's list of them, in the heap's first page, or to the blocks before and after it
+// Finds each big block's heap and counts the block as graphics or heap memory
+// A block's links lead to its heap's list of big blocks, in the heap's first page, or to neighbouring blocks; passes
+// repeat while they place a block, and any block still unplaced counts as heap memory
 static void Win32CountBigBlocks(Win32Walk* walk, ProcessMemoryUse* out) {
     u64 page_size = Platform::MemPageSize();
     bool changed = true;
@@ -711,7 +729,7 @@ bool Platform::ProcessMemoryBreakdown(ProcessMemoryUse* out) {
             break;
         }
 
-        // With room for what asking again adds to it
+        // Asks again with room for the entries reported, plus a quarter more for pages added in the meantime
         capacity = ((PSAPI_WORKING_SET_INFORMATION*)buffer)->NumberOfEntries + capacity / 4;
     }
 
@@ -720,7 +738,7 @@ bool Platform::ProcessMemoryBreakdown(ProcessMemoryUse* out) {
         return false;
     }
 
-    // Only the pages no other process shares are this one's
+    // Keeps only the pages no other process shares, in address order, to match against each allocation
     Win32Walk* walk = ArenaPush(scratch.arena, Win32Walk);
     u64 page_size = MemPageSize();
     walk->pages = ArenaPushArrayNoZero(scratch.arena, u64, set->NumberOfEntries);
@@ -735,7 +753,7 @@ bool Platform::ProcessMemoryBreakdown(ProcessMemoryUse* out) {
     walk->block_capacity = 1024;
     walk->blocks = ArenaPushArrayNoZero(scratch.arena, Win32BigBlock, walk->block_capacity);
 
-    // Every thread's environment block sits in one allocation with the process's
+    // Every thread's environment block sits in one allocation with the process's, which counts as stack memory
     MEMORY_BASIC_INFORMATION region = {};
     if (VirtualQuery(NtCurrentTeb(), &region, sizeof(region))) {
         walk->thread_blocks = (u8*)region.AllocationBase;
@@ -831,6 +849,7 @@ void Platform::SetCrashReportDirectory(const char* directory) {
     kraft_snprintf(g_crash_directory, sizeof(g_crash_directory), "%s", directory ? directory : "");
 }
 
+// Where crash reports go: "crashes" under the directory SetCrashReportDirectory gave, or next to the executable
 static void CrashReportDirectory(char* out, u64 capacity) {
     if (g_crash_directory[0]) {
         kraft_snprintf(out, (int)capacity, "%s\\crashes", g_crash_directory);
@@ -850,7 +869,7 @@ u32 Platform::CrashReportCount() {
     CrashReportDirectory(directory, sizeof(directory));
 
     char pattern[MAX_PATH];
-    kraft_snprintf(pattern, sizeof(pattern), "%s\\pigeon-crash-*.txt", directory);
+    kraft_snprintf(pattern, sizeof(pattern), "%s\\%s-*.txt", directory, CrashFilename());
 
     WIN32_FIND_DATAA found = {};
     HANDLE search = FindFirstFileA(pattern, &found);
@@ -869,6 +888,7 @@ u32 Platform::CrashReportCount() {
 
 static FILE* g_crash_file;
 
+// Prints to standard error and to the crash report when one is open
 static void CrashPrint(const char* format, ...) {
     va_list args;
     va_start(args, format);
@@ -882,6 +902,7 @@ static void CrashPrint(const char* format, ...) {
     }
 }
 
+// The unhandled-exception filter: writes a crash report, then lets the process end
 static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* info) {
     {
         char directory[MAX_PATH];
@@ -891,11 +912,11 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* info) {
         SYSTEMTIME now = {};
         GetLocalTime(&now);
         char report_path[MAX_PATH];
-        kraft_snprintf(report_path, sizeof(report_path), "%s\\pigeon-crash-%04u%02u%02u-%02u%02u%02u.txt", directory, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+        kraft_snprintf(report_path, sizeof(report_path), "%s\\%s-%04u%02u%02u-%02u%02u%02u.txt", directory, g_crash_filename, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
         g_crash_file = fopen(report_path, "wb");
         fprintf(stderr, "\n[crash] writing %s\n", report_path);
         if (g_crash_file) {
-            fprintf(g_crash_file, "pigeon crash report %04u-%02u-%02u %02u:%02u:%02u\n", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+            fprintf(g_crash_file, "%s report %04u-%02u-%02u %02u:%02u:%02u\n", g_crash_filename, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
             if (g_crash_context[0]) {
                 fprintf(g_crash_file, "%s\n", g_crash_context);
             }
@@ -974,19 +995,22 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* info) {
 }
 
 void Platform::InstallCrashHandler() {
+    // Fills in g_crash_filename now, because working it out allocates memory, which the crash handler must not do
+    CrashFilename();
     SetUnhandledExceptionFilter(CrashHandler);
 }
 
 #if defined(KRAFT_GUI_APP)
 static const wchar_t* KRAFT_WINDOW_PROPERTY = L"KraftWindow";
 
+// The resize border's thickness at the window's DPI
 static int CustomFrameBorderThickness(HWND window_handle) {
     UINT dpi = GetDpiForWindow(window_handle);
     return GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
 }
 
-// Keeps the OS frame (resize borders, snap, shadow, double-click to maximize) but hands the caption
-// area to the client so the app can draw its own title bar. See Window::SetCaptionRegion
+// Keeps the system frame (resize borders, snap, shadow, double-click to maximize) but gives the caption area to the
+// client, so the app can draw its own title bar; see Window::SetCaptionRegion
 static LRESULT CustomFrameHandle(Window* window, WNDPROC original_proc, HWND window_handle, UINT message, WPARAM wparam, LPARAM lparam) {
 
     switch (message) {
@@ -1015,10 +1039,13 @@ static LRESULT CustomFrameHandle(Window* window, WNDPROC original_proc, HWND win
 
         int border = CustomFrameBorderThickness(window_handle);
         if (!IsZoomed(window_handle) && point.y < border) {
-            if (point.x < border)
+            if (point.x < border) {
                 return HTTOPLEFT;
-            if (point.x >= window->FramebufferWidth - border)
+            }
+
+            if (point.x >= window->FramebufferWidth - border) {
                 return HTTOPRIGHT;
+            }
 
             return HTTOP;
         }
@@ -1156,8 +1183,8 @@ static HWND DialogOwnerWindow() {
     return nullptr;
 }
 
-// The common item dialog rather than the old SHBrowseForFolder tree: it is the same picker the
-// shell uses everywhere else, so it gets the places bar, typing a path, and a usable size.
+// Uses the common item dialog rather than the old SHBrowseForFolder tree: it is the picker the shell uses everywhere
+// else, with the places bar, a typed path and a usable size
 bool Platform::OpenFolderDialog(ArenaAllocator* arena, const char* title, String8* out_path) {
     HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
     bool uninitialize = initialized == S_OK || initialized == S_FALSE;
@@ -1168,6 +1195,7 @@ bool Platform::OpenFolderDialog(ArenaAllocator* arena, const char* title, String
         if (uninitialize) {
             CoUninitialize();
         }
+
         return false;
     }
 
@@ -1182,6 +1210,7 @@ bool Platform::OpenFolderDialog(ArenaAllocator* arena, const char* title, String
             MultiByteToWideChar(CP_UTF8, 0, title, -1, wide, length);
             dialog->SetTitle(wide);
         }
+
         ScratchEnd(scratch);
     }
 
@@ -1195,6 +1224,7 @@ bool Platform::OpenFolderDialog(ArenaAllocator* arena, const char* title, String
                 CoTaskMemFree(chosen);
                 ok = true;
             }
+
             item->Release();
         }
     }
@@ -1221,8 +1251,10 @@ bool Platform::OpenFileDialog(ArenaAllocator* arena, const char* filter, String8
     dialog.Flags = OFN_NOCHANGEDIR | OFN_FILEMUSTEXIST;
 
     bool ok = GetOpenFileNameW(&dialog) != 0;
-    if (ok)
+    if (ok) {
         *out_path = String8FromWide(arena, path_buffer);
+    }
+
     ScratchEnd(scratch);
 
     return ok;
@@ -1256,6 +1288,7 @@ bool Platform::OpenFilesDialog(ArenaAllocator* arena, const char* filter, String
             for (wchar_t* name = first_name; *name; name += lstrlenW(name) + 1) {
                 count++;
             }
+
             *out_paths = ArenaPushArray(arena, String8, count);
             String8 folder = String8FromWide(scratch.arena, buffer);
             for (wchar_t* name = first_name; *name; name += lstrlenW(name) + 1) {
@@ -1287,16 +1320,18 @@ bool Platform::SaveFileDialog(ArenaAllocator* arena, const char* filter, const c
     dialog.Flags = OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
 
     bool ok = GetSaveFileNameW(&dialog) != 0;
-    if (ok)
+    if (ok) {
         *out_path = String8FromWide(arena, path_buffer);
+    }
+
     ScratchEnd(scratch);
 
     return ok;
 }
 
 bool Platform::OpenWithSystem(String8 path) {
-    // VS Code's terminals and debugger set this, and an Electron app that inherits it
-    // VS Code among them, runs the file as a script
+    // Clears ELECTRON_RUN_AS_NODE, which VS Code's terminals and debugger set
+    // An Electron app that inherits it, VS Code included, would run the file as a script instead of opening it
     SetEnvironmentVariableW(L"ELECTRON_RUN_AS_NODE", nullptr);
     TempArena scratch = ScratchBegin(0, 0);
     wchar_t* wide = DialogPushWide(scratch.arena, (const char*)ArenaPushString8Copy(scratch.arena, path).ptr);
@@ -1361,6 +1396,7 @@ static BOOL CALLBACK ProcessWindowVisit(HWND window, LPARAM parameter) {
     if (owner != search->process_id || !IsWindowVisible(window) || GetWindow(window, GW_OWNER)) {
         return TRUE;
     }
+
     search->window = window;
 
     return FALSE;
@@ -1382,6 +1418,7 @@ bool Platform::BringProcessToFront(u32 process_id) {
     if (!window) {
         return false;
     }
+
     if (IsIconic(window)) {
         ShowWindow(window, SW_RESTORE);
     }

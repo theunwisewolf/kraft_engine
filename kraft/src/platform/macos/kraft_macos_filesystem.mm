@@ -15,7 +15,7 @@
 
 namespace kraft::fs {
 
-// The path with a zero after it, which the system calls want; false if it does not fit
+// Copies `path` into `out` with a zero after it, as the system calls want; false when it does not fit
 static bool MacPath(char* out, u64 capacity, String8 path) {
     if (path.count >= capacity) {
         return false;
@@ -41,6 +41,7 @@ KRAFT_API bool FileSize(String8 path, u64* out_size) {
     if (!MacPath(native, sizeof(native), path) || stat(native, &info) != 0 || S_ISDIR(info.st_mode)) {
         return false;
     }
+
     *out_size = (u64)info.st_size;
 
     return true;
@@ -102,7 +103,7 @@ KRAFT_API bool RemoveEmptyDirectory(String8 path) {
         return true;
     }
 
-    // ENOTDIR also says the path is a file or a link, which is not gone
+    // ENOTDIR comes for a file or a link, which is not gone, and for a path through a file, which is
     struct stat info;
     return errno == ENOTDIR && lstat(native, &info) != 0;
 }
@@ -114,7 +115,7 @@ KRAFT_API bool MovePath(String8 from, String8 to, bool replace_existing) {
         return false;
     }
 
-    // rename replaces what is at `to`; RENAME_EXCL fails instead, as Windows does without being asked to replace
+    // rename replaces what is at `to`; without `replace_existing`, RENAME_EXCL makes it fail instead
     if (replace_existing) {
         return rename(native_from, native_to) == 0;
     }
@@ -122,6 +123,7 @@ KRAFT_API bool MovePath(String8 from, String8 to, bool replace_existing) {
     return renamex_np(native_from, native_to, RENAME_EXCL) == 0;
 }
 
+// Moves `path` to the Trash through NSFileManager; false when it cannot be moved there
 KRAFT_API bool MoveToTrash(String8 path) {
     bool trashed = false;
     @autoreleasepool {
@@ -251,8 +253,9 @@ struct MacListingEntry {
 
 typedef void MacListingVisit(MacListingEntry* entry, void* user);
 
-// Walks a directory with getattrlistbulk, which hands back the name, type, size and time of many entries per
-// call, rather than taking a stat per file
+// Calls `visit` for every entry of `directory`, read with getattrlistbulk, which hands back the name, type, size and
+// time of many entries per call rather than needing a stat for each
+// Returns false when the directory cannot be opened
 static bool MacListDirectory(const char* directory, MacListingVisit* visit, void* user) {
     int directory_file = open(directory, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (directory_file < 0) {
@@ -271,7 +274,8 @@ static bool MacListDirectory(const char* directory, MacListingVisit* visit, void
             break;
         }
 
-        // The fields of an entry follow each other in the order of their attribute bits, the error first
+        // Each entry is its length, the set of attributes it returned, then those attributes in the order of their bits,
+        // the error first
         u8* entry_start = buffer;
         for (int index = 0; index < count; index++) {
             u8* field = entry_start;
@@ -331,7 +335,7 @@ static bool MacListDirectory(const char* directory, MacListingVisit* visit, void
                 struct stat info;
                 entry.is_link = true;
                 entry.size = 0;
-                snprintf(target, sizeof(target), "%s/%.*s", directory, (int)entry.name_length, entry.name);
+                kraft_snprintf(target, sizeof(target), "%s/%.*s", directory, (int)entry.name_length, entry.name);
                 if (stat(target, &info) == 0) {
                     entry.is_directory = S_ISDIR(info.st_mode);
                     entry.size = S_ISREG(info.st_mode) ? (u64)info.st_size : 0;
@@ -354,7 +358,10 @@ struct MacListingNode {
 };
 
 struct MacListing {
-    ArenaAllocator* arena; // where the names go
+    // Where the names go
+    ArenaAllocator* arena;
+
+    // Where the list is built before it becomes an array; scratch
     ArenaAllocator* nodes_arena;
     MacListingNode* first;
     MacListingNode* last;
@@ -379,8 +386,8 @@ static void MacListingAdd(MacListingEntry* entry, void* user) {
     listing->count++;
 }
 
-// The order NTFS lists a folder in, which callers have come to expect: by name with case folded to upper, so "a_b"
-// follows "ab"; names that differ only in case, as they can on a case-sensitive volume, by their bytes
+// The order callers expect from ReadDirEntries: by name with ASCII letters folded to upper case, so "a_b" follows "ab"
+// Names that differ only in case are ordered by their bytes
 static int MacListingCompare(const void* left, const void* right) {
     String8 a = ((const FileSystemEntry*)left)->name;
     String8 b = ((const FileSystemEntry*)right)->name;
@@ -462,10 +469,14 @@ KRAFT_API Directory ReadDir(ArenaAllocator* arena, String8 path) {
 struct MacDirectoryWatch {
     FSEventStreamRef stream;
     dispatch_queue_t queue;
-    char root[PATH_MAX]; // the real path, without a slash at the end, as FSEvents reports paths
+    // The root's real path, without a slash at the end, as FSEvents reports paths
+    char root[PATH_MAX];
     u64 root_length;
 };
 
+// Runs on the watch's queue for each batch of FSEvents
+// Queues every change under the root as a path relative to it, and marks the watch overflowed or lost when FSEvents
+// says events were dropped or the root itself changed
 static void MacDirectoryWatchCallback(ConstFSEventStreamRef stream, void* user, size_t event_count, void* event_paths, const FSEventStreamEventFlags* flags, const FSEventStreamEventId* ids) {
     DirectoryWatch* watch = (DirectoryWatch*)user;
     MacDirectoryWatch* platform = (MacDirectoryWatch*)watch->platform;
@@ -524,7 +535,8 @@ static void MacDirectoryWatchCallback(ConstFSEventStreamRef stream, void* user, 
 }
 
 KRAFT_API DirectoryWatch* DirectoryWatchStart(String8 path, bool recursive, DirectoryWatchIgnore* ignore, DirectoryWatchWake* wake) {
-    // FSEvents names what changed by its real path: links resolved and every name as it is on disk
+    // Resolves the root to its real path first, because FSEvents reports changes by real path: links resolved, and every
+    // name as it is on disk
     char native[PATH_MAX];
     char real[PATH_MAX];
     int directory_file = MacPath(native, sizeof(native), path) ? open(native, O_RDONLY | O_DIRECTORY | O_CLOEXEC) : -1;
@@ -587,7 +599,7 @@ KRAFT_API void DirectoryWatchStop(DirectoryWatch* watch) {
     FSEventStreamInvalidate(platform->stream);
     FSEventStreamRelease(platform->stream);
 
-    // A callback already running finishes before the watch goes
+    // Waits for a callback already running on the queue to finish before the watch is destroyed
     dispatch_sync(platform->queue, ^{});
     dispatch_release(platform->queue);
     DirectoryWatchDestroy(watch);

@@ -42,7 +42,7 @@ namespace kraft {
 
 PlatformState* Platform::State = nullptr;
 
-// Select Graphic Rendition codes: foreground in the low 16 bits, background above them
+// ANSI Select Graphic Rendition codes: a foreground colour in the low 16 bits, a background colour above them
 const int Platform::ConsoleColorBlack = 30;
 const int Platform::ConsoleColorLoWhite = 37;
 const int Platform::ConsoleColorHiWhite = 97;
@@ -82,10 +82,11 @@ static u64 s_start_nanoseconds;
 bool Platform::Init(struct EngineConfig* config) {
     State = (PlatformState*)Malloc(sizeof(PlatformState), false);
     MemZero(State, sizeof(PlatformState));
+    CrashFilenameFromConfig(config);
     s_start_nanoseconds = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 
 #if defined(KRAFT_GUI_APP)
-    // GLFW would otherwise move the working directory into the bundle's Resources, which breaks relative paths
+    // Stops GLFW moving the working directory into the bundle's Resources folder, which would break relative paths
     // given on the command line
     glfwInitHint(GLFW_COCOA_CHDIR_RESOURCES, GLFW_FALSE);
 #endif
@@ -125,8 +126,8 @@ bool Platform::MemCommit(void* address, u64 size) {
     return mprotect(address, size, PROT_READ | PROT_WRITE) == 0;
 }
 
-// Maps fresh pages over the range, which gives its memory back and makes it read as zero once committed again,
-// as decommitted memory does on Windows
+// Maps fresh pages over the range, which returns its memory to the system and makes it read as zero once committed
+// again
 void Platform::MemDecommit(void* address, u64 size) {
     mmap(address, size, PROT_NONE, MAP_FIXED | MAP_PRIVATE | MAP_ANON, -1, 0);
 }
@@ -232,13 +233,14 @@ void Platform::ConsoleResetFormatting() {
     fputs("\x1B[0m", stdout);
 }
 
-bool Platform::RandomBytes(void* Out, u64 Count) {
-    arc4random_buf(Out, (size_t)Count);
+bool Platform::RandomBytes(void* out, u64 count) {
+    arc4random_buf(out, (size_t)count);
 
     return true;
 }
 
-// One DER INTEGER from a 32-byte big-endian number: no leading zero bytes, but one in front of a set top bit
+// Writes a 32-byte big-endian number into `out` as a DER INTEGER, and returns the bytes written
+// Leading zero bytes are dropped, and one is added when the top bit is set, so the number stays positive
 static u64 MacDerInteger(const u8* number, u8* out) {
     u64 start = 0;
     while (start < 31 && number[start] == 0) {
@@ -294,6 +296,7 @@ bool Platform::VerifyEcdsaP256(const u8* public_key, const u8* digest, const u8*
     return valid;
 }
 
+// Writes why a server's certificate failed verification into `out`, in words, for a TLS error
 void MacTrustFailureText(__CFError* error, char* out, u64 capacity) {
     const char* known = nullptr;
     switch (error ? CFErrorGetCode(error) : 0) {
@@ -308,13 +311,13 @@ void MacTrustFailureText(__CFError* error, char* out, u64 capacity) {
     }
 
     if (known) {
-        snprintf(out, capacity, "%s", known);
+        kraft_snprintf(out, (int)capacity, "%s", known);
         return;
     }
 
     CFStringRef description = error ? CFErrorCopyDescription(error) : nullptr;
     if (!description || !CFStringGetCString(description, out, (CFIndex)capacity, kCFStringEncodingUTF8)) {
-        snprintf(out, capacity, "the certificate could not be verified");
+        kraft_snprintf(out, (int)capacity, "the certificate could not be verified");
     }
 
     if (description) {
@@ -338,8 +341,8 @@ f64 Platform::GetElapsedTime() {
     return (f64)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - s_start_nanoseconds) / 1000000.0;
 }
 
-void Platform::SleepMilliseconds(u64 Milliseconds) {
-    struct timespec duration = {(time_t)(Milliseconds / 1000), (long)((Milliseconds % 1000) * 1000000)};
+void Platform::SleepMilliseconds(u64 milliseconds) {
+    struct timespec duration = {(time_t)(milliseconds / 1000), (long)((milliseconds % 1000) * 1000000)};
     while (nanosleep(&duration, &duration) != 0 && errno == EINTR) {}
 }
 
@@ -352,8 +355,8 @@ const char* Platform::GetKeyName(Keys key) {
 #endif
 }
 
-const char* Platform::GetEnv(const char* Key) {
-    return getenv(Key);
+const char* Platform::GetEnv(const char* key) {
+    return getenv(key);
 }
 
 String8 Platform::ExecutablePath(ArenaAllocator* arena) {
@@ -363,7 +366,7 @@ String8 Platform::ExecutablePath(ArenaAllocator* arena) {
         return String8{};
     }
 
-    // The path the program was started by can go through a symbolic link
+    // Resolves symbolic links, as the path the program was started by can go through one
     char resolved[PATH_MAX];
     const char* real = realpath(path, resolved) ? resolved : path;
 
@@ -391,21 +394,22 @@ u64 Platform::ProcessMemoryBytes() {
         return 0;
     }
 
-    // What Activity Monitor shows as the process's memory
+    // The process's memory footprint, the figure Activity Monitor shows
     return info.phys_footprint;
 }
 
-// A Mac tags the graphics stack's memory as its own, so there is nothing to tell apart by when it was made
+// These do nothing: macOS tags graphics memory itself, so ProcessMemoryBreakdown tells it apart without them
 void Platform::ProcessMemoryGraphicsBegin() {}
 
 void Platform::ProcessMemoryGraphicsEnd() {}
 
-// macOS tags each region with what made it
+// Whether a memory region's tag says malloc made it; macOS tags each region with what made it
 static bool MacTagIsHeap(u32 tag) {
     return tag == VM_MEMORY_MALLOC || tag == VM_MEMORY_MALLOC_SMALL || tag == VM_MEMORY_MALLOC_LARGE || tag == VM_MEMORY_MALLOC_HUGE || tag == VM_MEMORY_SBRK || tag == VM_MEMORY_REALLOC ||
            tag == VM_MEMORY_MALLOC_TINY || tag == VM_MEMORY_MALLOC_LARGE_REUSABLE || tag == VM_MEMORY_MALLOC_LARGE_REUSED || tag == VM_MEMORY_MALLOC_NANO || tag == VM_MEMORY_MALLOC_MEDIUM;
 }
 
+// Whether a memory region's tag says the graphics stack made it: IOKit, IOSurface, Core Graphics, Core Animation
 static bool MacTagIsGraphics(u32 tag) {
     return tag == VM_MEMORY_IOKIT || tag == VM_MEMORY_IOACCELERATOR || tag == VM_MEMORY_IOSURFACE || tag == VM_MEMORY_COREGRAPHICS || tag == VM_MEMORY_COREGRAPHICS_DATA ||
            tag == VM_MEMORY_COREGRAPHICS_SHARED || tag == VM_MEMORY_COREGRAPHICS_FRAMEBUFFERS || tag == VM_MEMORY_COREGRAPHICS_BACKINGSTORES || tag == VM_MEMORY_COREGRAPHICS_XALLOC ||
@@ -420,7 +424,9 @@ bool Platform::ProcessMemoryBreakdown(ProcessMemoryUse* out) {
         out->threads = (u32)task.pti_threadnum;
     }
 
-    // Dirty pages and those swapped out are what the footprint counts; clean ones can be dropped and read again
+    // Walks every region and counts its dirty and swapped-out pages, as the footprint does; clean pages can be
+    // dropped and read again, so they do not count
+    // Graphics regions count even when shared; other shared regions are left out
     mach_vm_address_t address = 0;
     natural_t depth = 0;
     while (true) {
@@ -469,7 +475,7 @@ bool Platform::HasStandardOutput() {
         return false;
     }
 
-    // An app opened from Finder has its output thrown away into /dev/null
+    // Standard output going to /dev/null counts as none, as it does for an app opened from Finder
     struct stat null_device = {};
     return stat("/dev/null", &null_device) != 0 || output.st_rdev != null_device.st_rdev || output.st_ino != null_device.st_ino;
 }
@@ -494,12 +500,13 @@ void Platform::SetCrashContext(const char* text) {
 static char g_crash_directory[PATH_MAX];
 
 void Platform::SetCrashReportDirectory(const char* directory) {
-    snprintf(g_crash_directory, sizeof(g_crash_directory), "%s", directory ? directory : "");
+    kraft_snprintf(g_crash_directory, sizeof(g_crash_directory), "%s", directory ? directory : "");
 }
 
+// Where crash reports go: "crashes" under the directory SetCrashReportDirectory gave, or next to the executable
 static void CrashReportDirectory(char* out, u64 capacity) {
     if (g_crash_directory[0]) {
-        snprintf(out, capacity, "%s/crashes", g_crash_directory);
+        kraft_snprintf(out, (int)capacity, "%s/crashes", g_crash_directory);
         return;
     }
 
@@ -514,7 +521,7 @@ static void CrashReportDirectory(char* out, u64 capacity) {
         length--;
     }
 
-    snprintf(out, capacity, "%.*scrashes", (int)length, path);
+    kraft_snprintf(out, (int)capacity, "%.*scrashes", (int)length, path);
 }
 
 u32 Platform::CrashReportCount() {
@@ -526,10 +533,12 @@ u32 Platform::CrashReportCount() {
         return 0;
     }
 
+    char prefix[96];
+    int prefix_length = kraft_snprintf(prefix, sizeof(prefix), "%s-", CrashFilename());
     u32 count = 0;
     for (struct dirent* entry = readdir(listing); entry; entry = readdir(listing)) {
         u64 length = strlen(entry->d_name);
-        if (strncmp(entry->d_name, "pigeon-crash-", 13) == 0 && length > 4 && strcmp(entry->d_name + length - 4, ".txt") == 0) {
+        if (strncmp(entry->d_name, prefix, (size_t)prefix_length) == 0 && length > 4 && strcmp(entry->d_name + length - 4, ".txt") == 0) {
             count++;
         }
     }
@@ -540,11 +549,12 @@ u32 Platform::CrashReportCount() {
 
 static int g_crash_file = -1;
 
+// Prints to standard error and to the crash report when one is open, formatting on the stack so nothing is allocated
 static void CrashPrint(const char* format, ...) {
     char line[1024];
     va_list args;
     va_start(args, format);
-    int length = vsnprintf(line, sizeof(line), format, args);
+    int length = kraft_vsnprintf(line, sizeof(line), format, args);
     va_end(args);
     if (length <= 0) {
         return;
@@ -575,8 +585,10 @@ static const char* CrashSignalName(int signal_number) {
 
 static const int g_crash_signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT, SIGTRAP};
 
+// Writes a crash report, then raises the signal again so the process ends as it would have without the handler
 static void CrashHandler(int signal_number, siginfo_t* info, void* context) {
-    // Back to the default first, so a crash in here, or the signal raised again at the end, ends the process
+    // Restores every crash signal's default action first, so a crash inside this handler, or the signal raised again
+    // at the end, ends the process
     for (u32 index = 0; index < KRAFT_C_ARRAY_SIZE(g_crash_signals); index++) {
         signal(g_crash_signals[index], SIG_DFL);
     }
@@ -589,12 +601,12 @@ static void CrashHandler(int signal_number, siginfo_t* info, void* context) {
     struct tm now = {};
     localtime_r(&now_seconds, &now);
     char report_path[PATH_MAX];
-    snprintf(report_path, sizeof(report_path), "%s/pigeon-crash-%04d%02d%02d-%02d%02d%02d.txt", directory, now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
+    kraft_snprintf(report_path, sizeof(report_path), "%s/%s-%04d%02d%02d-%02d%02d%02d.txt", directory, g_crash_filename, now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
     g_crash_file = open(report_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     fprintf(stderr, "\n[crash] writing %s\n", report_path);
     if (g_crash_file >= 0) {
         char header[256];
-        int length = snprintf(header, sizeof(header), "pigeon crash report %04d-%02d-%02d %02d:%02d:%02d\n", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
+        int length = kraft_snprintf(header, sizeof(header), "%s report %04d-%02d-%02d %02d:%02d:%02d\n", g_crash_filename, now.tm_year + 1900, now.tm_mon + 1, now.tm_mday, now.tm_hour, now.tm_min, now.tm_sec);
         write(g_crash_file, header, (size_t)length);
         if (g_crash_context[0]) {
             write(g_crash_file, g_crash_context, strlen(g_crash_context));
@@ -629,16 +641,16 @@ static void CrashHandler(int signal_number, siginfo_t* info, void* context) {
         backtrace_symbols_fd(frames, frame_count, g_crash_file);
     }
 
-    // The executable's own functions have no names here; atos finds them in the dSYM kept from the build, the
-    // instruction that faulted first
-    CrashPrint("\n[crash] to symbolicate: atos -o pigeon.dSYM -l 0x%llX 0x%llX", (unsigned long long)load_address, (unsigned long long)pc);
+    // backtrace_symbols_fd cannot name the executable's own functions, so this prints an atos command that can
+    // It needs the dSYM kept from the build, named after the executable; the faulting instruction comes first
+    CrashPrint("\n[crash] to symbolicate: atos -o %s.dSYM -l 0x%llX 0x%llX", getprogname(), (unsigned long long)load_address, (unsigned long long)pc);
     for (int index = 0; index < frame_count; index++) {
         CrashPrint(" 0x%llX", (unsigned long long)(u64)frames[index]);
     }
     CrashPrint("\n");
 
     if (g_crash_file >= 0 && LogHistoryCount() > 0) {
-        CrashPrint("\n[crash] last %u log lines:\n", LogHistoryCount());
+        CrashPrint("\n[crash] Last %u log lines:\n", LogHistoryCount());
         for (u32 index = 0; index < LogHistoryCount(); index++) {
             const char* line = LogHistoryLine(index);
             write(g_crash_file, "  ", 2);
@@ -656,14 +668,18 @@ static void CrashHandler(int signal_number, siginfo_t* info, void* context) {
 }
 
 void Platform::InstallCrashHandler() {
-    // A stack of its own, so a stack overflow can still be reported
+    // Fills in g_crash_filename now, because working it out allocates memory, which the crash handler must not do
+    CrashFilename();
+
+    // An alternate signal stack for this thread, so a stack overflow can still be reported; ThreadLaunch gives every
+    // other thread its own
     static u8 alternate_stack[KRAFT_SIZE_KB(256)];
     stack_t stack = {};
     stack.ss_sp = alternate_stack;
     stack.ss_size = sizeof(alternate_stack);
     sigaltstack(&stack, nullptr);
 
-    // The first call loads what backtrace needs, which is not safe to do inside a signal handler
+    // Calls backtrace once now, because its first call loads what it needs, which is not safe inside a signal handler
     void* frames[4];
     backtrace(frames, 4);
 
@@ -678,7 +694,8 @@ void Platform::InstallCrashHandler() {
 
 #if defined(KRAFT_GUI_APP)
 
-// GLFW reports a scroll from inside the scroll event's handler, so it is still the event being handled
+// Whether the scroll being handled comes from a trackpad or another device with precise deltas
+// GLFW reports a scroll from inside the event's handler, so it is still NSApp's current event
 bool MacScrollIsPrecise() {
     NSEvent* event = [NSApp currentEvent];
 
@@ -688,7 +705,7 @@ bool MacScrollIsPrecise() {
 static id g_caption_monitor;
 static CGFloat g_system_caption_points;
 
-// A point in the window, in its points from the bottom left, as the framebuffer's pixels from the top left
+// Converts a point in the window, in points from the bottom left, to framebuffer pixels from the top left
 static Vec2f MacWindowPointToPixels(Window* window, NSWindow* ns_window, NSPoint point) {
     NSView* content = ns_window.contentView;
     NSRect bounds = content.bounds;
@@ -700,7 +717,7 @@ static Vec2f MacWindowPointToPixels(Window* window, NSWindow* ns_window, NSPoint
     return Vec2f((f32)(local.x * window->FramebufferWidth / bounds.size.width), (f32)((bounds.size.height - local.y) * window->FramebufferHeight / bounds.size.height));
 }
 
-// What the system's setting for a double-click on a title bar asks for: zoom unless it says minimize or nothing
+// Does what the system setting for double-clicking a title bar asks: zoom, unless it says minimize or nothing
 static void MacCaptionDoubleClick(NSWindow* ns_window) {
     NSString* action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
     if ([action isEqualToString:@"Minimize"]) {
@@ -710,7 +727,8 @@ static void MacCaptionDoubleClick(NSWindow* ns_window) {
     }
 }
 
-// A press on the caption, away from the window's buttons and from what the app keeps for itself, is the title bar's
+// Makes a press on a custom caption act as the title bar's: a drag moves the window, a double-click does its action
+// Presses on the window's buttons, below the caption or on areas the app excludes pass through; returns nil when taken
 static NSEvent* MacCaptionMouseDown(Window* window, NSEvent* event) {
     NSWindow* ns_window = (NSWindow*)glfwGetCocoaWindow(window->PlatformWindowHandle);
     if (event.window != ns_window || (ns_window.styleMask & NSWindowStyleMaskFullScreen) || window->CaptionHeight <= 0.0f) {
@@ -744,6 +762,8 @@ static NSEvent* MacCaptionMouseDown(Window* window, NSEvent* event) {
     return nil;
 }
 
+// Gives the window a custom title bar: the content fills the window under a transparent title bar that keeps the
+// system's buttons, and presses on the caption go through MacCaptionMouseDown
 void MacUseCustomTitleBar(Window* window, i32 width, i32 height) {
     @autoreleasepool {
         NSWindow* ns_window = (NSWindow*)glfwGetCocoaWindow(window->PlatformWindowHandle);
@@ -797,8 +817,8 @@ Rect Window::SystemCaptionButtons() {
 
 } // namespace kraft
 
-// Brings the app to the front when a link of a scheme its bundle declares is opened, such as the browser's way back
-// from a sign-in
+// Brings the app to the front when the system opens a link with a scheme its bundle declares, such as a browser
+// returning from a sign-in
 @interface KraftLinkHandler : NSObject
 - (void)openLink:(NSAppleEventDescriptor*)event withReply:(NSAppleEventDescriptor*)reply;
 @end
@@ -836,7 +856,7 @@ Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
 }
 
 void Platform::DestroyPlatformWindow(Window* window) {
-    // The caption's monitor belongs to the primary window's title bar
+    // The caption's event monitor belongs to the primary window's title bar, so it goes with that window
     if (State->PrimaryWindow == window) {
         if (g_caption_monitor) {
             [NSEvent removeMonitor:g_caption_monitor];
@@ -851,10 +871,12 @@ void Platform::DestroyPlatformWindow(Window* window) {
     Free(window);
 }
 
+// An autoreleased NSString of `text`
 static NSString* MacString(String8 text) {
     return [[[NSString alloc] initWithBytes:text.ptr length:text.count encoding:NSUTF8StringEncoding] autorelease];
 }
 
+// Copies `text` into `arena` as UTF-8
 static String8 MacPushString(ArenaAllocator* arena, NSString* text) {
     const char* utf8 = [text UTF8String];
 
@@ -874,7 +896,8 @@ String8 Platform::DocumentsDirectory(ArenaAllocator* arena) {
     }
 }
 
-// The file types a "Name|*.ext;*.ext|Name|*.*" filter names, one list of UTType per entry; an empty list allows any file
+// Parses a "Name|*.ext;*.ext|Name|*.*" filter into one list of UTTypes per entry, adding each entry's name to `out_names`
+// An empty list, as "*.*" gives, allows any file
 static NSArray* MacFilterTypes(const char* filter, NSMutableArray* out_names) {
     NSMutableArray* type_lists = [NSMutableArray array];
     if (!filter || !filter[0]) {
@@ -905,7 +928,8 @@ static NSArray* MacFilterTypes(const char* filter, NSMutableArray* out_names) {
 
 } // namespace kraft
 
-// The popup under a file dialog that switches between a filter's entries, as the type list in Windows' dialog does
+// The target of the "Show:" popup under a file dialog, which switches the files the dialog allows between the
+// filter's entries
 @interface KraftDialogFilter : NSObject
 @property(assign) NSSavePanel* panel;
 @property(retain) NSArray* typeLists;
@@ -929,6 +953,7 @@ static NSArray* MacFilterTypes(const char* filter, NSMutableArray* out_names) {
 namespace kraft {
 
 // Gives a dialog the filter's first entry, and the popup to choose another when there is more than one
+// Returns the popup's target, which the caller keeps while the dialog runs; nil when there is no popup
 static KraftDialogFilter* MacDialogApplyFilter(NSSavePanel* panel, const char* filter) {
     NSMutableArray* names = [NSMutableArray array];
     NSArray* type_lists = MacFilterTypes(filter, names);
@@ -970,7 +995,7 @@ bool Platform::OpenFolderDialog(ArenaAllocator* arena, const char* title, String
         panel.canCreateDirectories = YES;
         panel.allowsMultipleSelection = NO;
         if (title) {
-            // A Mac's panels show the message, not the title
+            // An open panel shows a message, not a title, so the title goes there
             panel.message = [NSString stringWithUTF8String:title];
         }
 
@@ -1063,7 +1088,8 @@ bool Platform::OpenWithSystem(String8 path) {
     return opened;
 }
 
-// The system reads the schemes from the bundle's Info.plist, so a program that is not in a bundle gets no links
+// Only reports whether the bundle's Info.plist declares `scheme`; `name` goes unused
+// The system reads schemes from there, so none can be added at runtime, and a program outside a bundle gets no links
 bool Platform::RegisterUrlScheme(const char* scheme, const char* name) {
     bool declared = false;
     @autoreleasepool {
