@@ -103,7 +103,9 @@ bool Platform::PollEvents() {
 
 void Platform::Shutdown() {
 #if defined(KRAFT_GUI_APP)
-    DestroyPlatformWindow(State->PrimaryWindow);
+    if (State->PrimaryWindow) {
+        DestroyPlatformWindow(State->PrimaryWindow);
+    }
 #endif
 
     Free(State);
@@ -812,35 +814,41 @@ namespace kraft {
 static KraftLinkHandler* g_link_handler;
 
 Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
-    State->PrimaryWindow = (Window*)Malloc(sizeof(Window), false);
-    if (State->PrimaryWindow->Init(Opts) != 0) {
-        Free(State->PrimaryWindow);
-        State->PrimaryWindow = nullptr;
+    Window* window = (Window*)Malloc(sizeof(Window), false);
+    if (window->Init(Opts) != 0) {
+        Free(window);
         return nullptr;
     }
 
-    State->PrimaryWindow->PlatformWindowState = (PlatformWindowState*)Malloc(sizeof(PlatformWindowState), false);
-    MemSet(State->PrimaryWindow->PlatformWindowState, 0, sizeof(PlatformWindowState));
-    State->PrimaryWindow->PlatformWindowState->ns_window = (void*)glfwGetCocoaWindow(State->PrimaryWindow->PlatformWindowHandle);
+    window->PlatformWindowState = (PlatformWindowState*)Malloc(sizeof(PlatformWindowState), false);
+    MemSet(window->PlatformWindowState, 0, sizeof(PlatformWindowState));
+    window->PlatformWindowState->ns_window = (void*)glfwGetCocoaWindow(window->PlatformWindowHandle);
     if (!g_link_handler) {
         g_link_handler = [[KraftLinkHandler alloc] init];
         [[NSAppleEventManager sharedAppleEventManager] setEventHandler:g_link_handler andSelector:@selector(openLink:withReply:) forEventClass:kInternetEventClass andEventID:kAEGetURL];
     }
 
-    return State->PrimaryWindow;
+    if (Opts->Primary) {
+        State->PrimaryWindow = window;
+    }
+
+    return window;
 }
 
 void Platform::DestroyPlatformWindow(Window* window) {
-    if (g_caption_monitor) {
-        [NSEvent removeMonitor:g_caption_monitor];
-        [g_caption_monitor release];
-        g_caption_monitor = nil;
+    // The caption's monitor belongs to the primary window's title bar
+    if (State->PrimaryWindow == window) {
+        if (g_caption_monitor) {
+            [NSEvent removeMonitor:g_caption_monitor];
+            [g_caption_monitor release];
+            g_caption_monitor = nil;
+        }
+        State->PrimaryWindow = nullptr;
     }
-    State->PrimaryWindow->Destroy();
+    window->Destroy();
 
-    Free(State->PrimaryWindow->PlatformWindowState);
-    Free(State->PrimaryWindow);
-    State->PrimaryWindow = nullptr;
+    Free(window->PlatformWindowState);
+    Free(window);
 }
 
 static NSString* MacString(String8 text) {

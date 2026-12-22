@@ -12,7 +12,7 @@ static u32 g_log_history_count;
 
 static void LogHistoryPush(const char* level, const char* file, int line, String8 message) {
     char* slot = g_log_history[g_log_history_next % KRAFT_LOG_HISTORY_LINES];
-    snprintf(slot, KRAFT_LOG_HISTORY_LINE_MAX, "%s <%s:%d> %.*s", level, file, line, (int)message.count, (const char*)message.ptr);
+    kraft_snprintf(slot, KRAFT_LOG_HISTORY_LINE_MAX, "%s <%s:%d> %.*s", level, file, line, (int)message.count, (const char*)message.ptr);
     g_log_history_next = (g_log_history_next + 1) % KRAFT_LOG_HISTORY_LINES;
     if (g_log_history_count < KRAFT_LOG_HISTORY_LINES) {
         g_log_history_count++;
@@ -21,7 +21,7 @@ static void LogHistoryPush(const char* level, const char* file, int line, String
 
 void LogHistoryPushLine(const char* text) {
     char* slot = g_log_history[g_log_history_next % KRAFT_LOG_HISTORY_LINES];
-    snprintf(slot, KRAFT_LOG_HISTORY_LINE_MAX, "%s", text ? text : "");
+    kraft_snprintf(slot, KRAFT_LOG_HISTORY_LINE_MAX, "%s", text ? text : "");
     g_log_history_next = (g_log_history_next + 1) % KRAFT_LOG_HISTORY_LINES;
     if (g_log_history_count < KRAFT_LOG_HISTORY_LINES) {
         g_log_history_count++;

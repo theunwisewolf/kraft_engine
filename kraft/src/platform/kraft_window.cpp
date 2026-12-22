@@ -57,9 +57,13 @@ static Vec2f WindowToFramebuffer(Window* window, f64 x, f64 y) {
     return Vec2f((f32)x, (f32)y);
 }
 
+// How many windows are open: GLFW is let go of with the last of them
+static u32 g_window_count;
+
 int Window::Init(const WindowOptions* Opts) {
     MemSet(this, 0, sizeof(Window));
     this->CustomTitleBar = Opts->CustomTitleBar;
+    this->Primary = Opts->Primary;
     this->CurrentCursorShape = CURSOR_SHAPE_ARROW;
 
     if (!glfwInit()) {
@@ -93,7 +97,10 @@ int Window::Init(const WindowOptions* Opts) {
 
     this->PlatformWindowHandle = glfwCreateWindow(width, height, *Opts->Title, NULL, NULL);
     if (!this->PlatformWindowHandle) {
-        glfwTerminate();
+        if (g_window_count == 0) {
+            glfwTerminate();
+        }
+
         KERROR("glfwCreateWindow() failed");
         return KRAFT_ERROR_GLFW_CREATE_WINDOW_FAILED;
     }
@@ -138,7 +145,10 @@ int Window::Init(const WindowOptions* Opts) {
     glfwGetCursorPos(this->PlatformWindowHandle, &cursor_x, &cursor_y);
     this->Events.Clear();
     this->Events.cursor_position = WindowToFramebuffer(this, cursor_x, cursor_y);
-    InputSystem::SetMousePosition(this->Events.cursor_position.x, this->Events.cursor_position.y);
+    if (this->Primary) {
+        InputSystem::SetMousePosition(this->Events.cursor_position.x, this->Events.cursor_position.y);
+    }
+    g_window_count++;
 
     u32 LengthToCopy = StringLengthClamped(*Opts->Title, sizeof(this->Title));
     StringNCopy(this->Title, *Opts->Title, LengthToCopy);
@@ -153,7 +163,10 @@ void Window::Destroy() {
     }
 
     glfwDestroyWindow(this->PlatformWindowHandle);
-    glfwTerminate();
+    g_window_count--;
+    if (g_window_count == 0) {
+        glfwTerminate();
+    }
 }
 
 void Window::SetCursorShape(CursorShape shape) {

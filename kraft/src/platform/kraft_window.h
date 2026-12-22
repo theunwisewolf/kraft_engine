@@ -86,6 +86,9 @@ struct KRAFT_API Window {
     char Title[1024] = {0};
 
     bool CustomTitleBar;
+
+    // The window the input system follows
+    bool Primary;
     f32 CaptionHeight;
     Rect CaptionExclusions[KRAFT_MAX_CAPTION_EXCLUSIONS];
     u32 CaptionExclusionCount;

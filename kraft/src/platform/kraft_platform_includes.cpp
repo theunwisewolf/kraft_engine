@@ -14,6 +14,8 @@
 #include "windows/kraft_win32_process.cpp"
 #elif defined(KRAFT_PLATFORM_LINUX)
 #include "linux/kraft_linux.cpp"
+#include "linux/kraft_linux_filesystem.cpp"
+#include "linux/kraft_linux_threading.cpp"
 #elif defined(KRAFT_PLATFORM_MACOS)
 #include "macos/kraft_macos.mm"
 #include "macos/kraft_macos_filesystem.mm"

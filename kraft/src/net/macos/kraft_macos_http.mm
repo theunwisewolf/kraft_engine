@@ -253,9 +253,9 @@ static void HttpUntrustedRemember(const char* host, i32 port, const char* reason
             found = (i32)(g_http_untrusted_count < KRAFT_HTTP_UNTRUSTED_MAX ? g_http_untrusted_count++ : KRAFT_HTTP_UNTRUSTED_MAX - 1);
         }
 
-        snprintf(g_http_untrusted[found].host, sizeof(g_http_untrusted[found].host), "%s", host);
+        kraft_snprintf(g_http_untrusted[found].host, sizeof(g_http_untrusted[found].host), "%s", host);
         g_http_untrusted[found].port = port;
-        snprintf(g_http_untrusted[found].reason, sizeof(g_http_untrusted[found].reason), "%s", reason);
+        kraft_snprintf(g_http_untrusted[found].reason, sizeof(g_http_untrusted[found].reason), "%s", reason);
     }
     os_unfair_lock_unlock(&g_http_untrusted_lock);
 }
@@ -264,7 +264,7 @@ static bool HttpUntrustedReason(const char* host, i32 port, char* out_reason, u6
     os_unfair_lock_lock(&g_http_untrusted_lock);
     i32 found = HttpUntrustedFind(host, port);
     if (found >= 0) {
-        snprintf(out_reason, capacity, "%s", g_http_untrusted[found].reason);
+        kraft_snprintf(out_reason, (int)capacity, "%s", g_http_untrusted[found].reason);
     }
     os_unfair_lock_unlock(&g_http_untrusted_lock);
 
@@ -560,7 +560,7 @@ static void HttpTakeResult(HttpTask* task, KraftHttpDelegate* delegate) {
     os_unfair_lock_lock(&delegate->lock);
     bool unverified = delegate->tls_unverified;
     if (unverified) {
-        snprintf(reason, sizeof(reason), "%s", delegate->tls_reason);
+        kraft_snprintf(reason, sizeof(reason), "%s", delegate->tls_reason);
     }
     os_unfair_lock_unlock(&delegate->lock);
     for (NSURLSessionTaskTransactionMetrics* transaction in delegate->metrics.transactionMetrics) {
@@ -884,7 +884,7 @@ void HttpTaskDestroy(HttpTask* task) {
 
           os_unfair_lock_lock(&lock);
           tls_unverified = true;
-          snprintf(tls_reason, sizeof(tls_reason), "%s", reason);
+          kraft_snprintf(tls_reason, sizeof(tls_reason), "%s", reason);
           os_unfair_lock_unlock(&lock);
           completion(NSURLSessionAuthChallengeUseCredential, [NSURLCredential credentialForTrust:trust]);
       }

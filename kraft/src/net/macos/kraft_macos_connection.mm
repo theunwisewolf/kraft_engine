@@ -268,7 +268,7 @@ bool ConnectionOpen(Connection* connection, String8 host, u16 port, u64* out_dns
     char host_text[512];
     MacHostText(host, host_text, sizeof(host_text));
     char port_text[8];
-    snprintf(port_text, sizeof(port_text), "%u", (u32)port);
+    kraft_snprintf(port_text, sizeof(port_text), "%u", (u32)port);
 
     addrinfo hints = {};
     hints.ai_family = AF_UNSPEC;
@@ -695,7 +695,7 @@ bool ConnectionOpenTls(Connection* connection, String8 host, u16 port, String8 a
 
     *out_times = {};
     char port_text[8];
-    snprintf(port_text, sizeof(port_text), "%u", (u32)port);
+    kraft_snprintf(port_text, sizeof(port_text), "%u", (u32)port);
     f64 start = Platform::GetAbsoluteTime();
     const char* phase = connection->phase;
     connection->phase = "connecting and completing the TLS handshake";

@@ -624,4 +624,45 @@ u64 Utf8Count(String8 text) {
     return count;
 }
 
+#if defined(KRAFT_PLATFORM_WINDOWS)
+// The codepoint at `*at` in null-terminated UTF-16, moving `*at` past it; a lone surrogate reads as U+FFFD
+static u32 Utf16Next(const wchar_t* wide, u64* at) {
+    u32 unit = (u16)wide[*at];
+    *at += 1;
+    if (unit < 0xD800 || unit > 0xDFFF) {
+        return unit;
+    }
+
+    u32 next = (u16)wide[*at];
+    if (unit <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) {
+        *at += 1;
+        return 0x10000 + ((unit - 0xD800) << 10) + (next - 0xDC00);
+    }
+
+    return 0xFFFD;
+}
+
+String8 String8FromWide(ArenaAllocator* arena, const wchar_t* wide) {
+    if (!wide) {
+        wide = L"";
+    }
+
+    // Measured first, so the string takes exactly what it needs
+    u64 byte_count = 0;
+    u8 encoded[4];
+    for (u64 at = 0; wide[at];) {
+        byte_count += Utf8Encode(Utf16Next(wide, &at), encoded);
+    }
+
+    u8* bytes = ArenaPushArrayNoZero(arena, u8, byte_count + 1);
+    u64 written = 0;
+    for (u64 at = 0; wide[at];) {
+        written += Utf8Encode(Utf16Next(wide, &at), bytes + written);
+    }
+
+    bytes[written] = 0;
+    return String8FromPtrAndLength(bytes, written);
+}
+#endif
+
 } // namespace kraft

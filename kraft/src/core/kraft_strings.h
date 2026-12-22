@@ -172,6 +172,12 @@ u64 Utf8Next(const char* text, u64 length, u64 offset);
 // Returns how many codepoints text holds, a stray continuation byte counting as one
 u64 Utf8Count(String8 text);
 
+#if defined(KRAFT_PLATFORM_WINDOWS)
+// Converts a null-terminated UTF-16 string, as Windows APIs give them, to UTF-8 in `arena`
+// A lone surrogate becomes U+FFFD; a null `wide` gives an empty string
+String8 String8FromWide(ArenaAllocator* arena, const wchar_t* wide);
+#endif
+
 } // namespace kraft
 
 #ifdef __cplusplus

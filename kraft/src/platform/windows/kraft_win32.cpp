@@ -144,7 +144,9 @@ bool Platform::PollEvents() {
 
 void Platform::Shutdown() {
 #if defined(KRAFT_GUI_APP)
-    DestroyPlatformWindow(State->PrimaryWindow);
+    if (State->PrimaryWindow) {
+        DestroyPlatformWindow(State->PrimaryWindow);
+    }
 #endif
 
     Free(State);
@@ -826,12 +828,12 @@ void Platform::SetCrashContext(const char* text) {
 static char g_crash_directory[MAX_PATH];
 
 void Platform::SetCrashReportDirectory(const char* directory) {
-    snprintf(g_crash_directory, sizeof(g_crash_directory), "%s", directory ? directory : "");
+    kraft_snprintf(g_crash_directory, sizeof(g_crash_directory), "%s", directory ? directory : "");
 }
 
 static void CrashReportDirectory(char* out, u64 capacity) {
     if (g_crash_directory[0]) {
-        snprintf(out, capacity, "%s\\crashes", g_crash_directory);
+        kraft_snprintf(out, (int)capacity, "%s\\crashes", g_crash_directory);
         return;
     }
 
@@ -840,7 +842,7 @@ static void CrashReportDirectory(char* out, u64 capacity) {
     while (length > 0 && module_path[length - 1] != '\\' && module_path[length - 1] != '/') {
         length--;
     }
-    snprintf(out, capacity, "%.*scrashes", (int)length, module_path);
+    kraft_snprintf(out, (int)capacity, "%.*scrashes", (int)length, module_path);
 }
 
 u32 Platform::CrashReportCount() {
@@ -848,7 +850,7 @@ u32 Platform::CrashReportCount() {
     CrashReportDirectory(directory, sizeof(directory));
 
     char pattern[MAX_PATH];
-    snprintf(pattern, sizeof(pattern), "%s\\pigeon-crash-*.txt", directory);
+    kraft_snprintf(pattern, sizeof(pattern), "%s\\pigeon-crash-*.txt", directory);
 
     WIN32_FIND_DATAA found = {};
     HANDLE search = FindFirstFileA(pattern, &found);
@@ -889,7 +891,7 @@ static LONG WINAPI CrashHandler(EXCEPTION_POINTERS* info) {
         SYSTEMTIME now = {};
         GetLocalTime(&now);
         char report_path[MAX_PATH];
-        snprintf(report_path, sizeof(report_path), "%s\\pigeon-crash-%04u%02u%02u-%02u%02u%02u.txt", directory, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+        kraft_snprintf(report_path, sizeof(report_path), "%s\\pigeon-crash-%04u%02u%02u-%02u%02u%02u.txt", directory, now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
         g_crash_file = fopen(report_path, "wb");
         fprintf(stderr, "\n[crash] writing %s\n", report_path);
         if (g_crash_file) {
@@ -1060,17 +1062,20 @@ static LRESULT CALLBACK CustomFrameWindowProc(HWND window_handle, UINT message, 
 }
 
 Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
-    State->PrimaryWindow = (Window*)Malloc(sizeof(Window), false);
-    State->PrimaryWindow->Init(Opts);
+    Window* window = (Window*)Malloc(sizeof(Window), false);
+    if (window->Init(Opts) != 0) {
+        Free(window);
+        return nullptr;
+    }
 
-    State->PrimaryWindow->PlatformWindowState = (PlatformWindowState*)Malloc(sizeof(PlatformWindowState), false);
-    MemSet(State->PrimaryWindow->PlatformWindowState, 0, sizeof(PlatformWindowState));
-    State->PrimaryWindow->PlatformWindowState->hWindow = glfwGetWin32Window(State->PrimaryWindow->PlatformWindowHandle);
-    State->PrimaryWindow->PlatformWindowState->hInstance = GetModuleHandleW(NULL);
+    window->PlatformWindowState = (PlatformWindowState*)Malloc(sizeof(PlatformWindowState), false);
+    MemSet(window->PlatformWindowState, 0, sizeof(PlatformWindowState));
+    window->PlatformWindowState->hWindow = glfwGetWin32Window(window->PlatformWindowHandle);
+    window->PlatformWindowState->hInstance = GetModuleHandleW(NULL);
     if (Opts->CustomTitleBar) {
-        HWND window_handle = State->PrimaryWindow->PlatformWindowState->hWindow;
-        SetPropW(window_handle, KRAFT_WINDOW_PROPERTY, State->PrimaryWindow);
-        State->PrimaryWindow->PlatformWindowState->OriginalWindowProc = (WNDPROC)SetWindowLongPtrW(window_handle, GWLP_WNDPROC, (LONG_PTR)CustomFrameWindowProc);
+        HWND window_handle = window->PlatformWindowState->hWindow;
+        SetPropW(window_handle, KRAFT_WINDOW_PROPERTY, window);
+        window->PlatformWindowState->OriginalWindowProc = (WNDPROC)SetWindowLongPtrW(window_handle, GWLP_WNDPROC, (LONG_PTR)CustomFrameWindowProc);
         SetWindowPos(window_handle, nullptr, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         if (IsZoomed(window_handle)) {
             WINDOWPLACEMENT placement = {sizeof(placement)};
@@ -1095,23 +1100,31 @@ Window* Platform::CreatePlatformWindow(const WindowOptions* Opts) {
             int client_height_excess = (client_rect.bottom - client_rect.top) - (int)Opts->Height;
             SetWindowPos(window_handle, nullptr, 0, 0, window_rect.right - window_rect.left, (window_rect.bottom - window_rect.top) - client_height_excess, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         }
-        glfwGetWindowSize(State->PrimaryWindow->PlatformWindowHandle, &State->PrimaryWindow->Width, &State->PrimaryWindow->Height);
-        glfwGetFramebufferSize(State->PrimaryWindow->PlatformWindowHandle, &State->PrimaryWindow->FramebufferWidth, &State->PrimaryWindow->FramebufferHeight);
+        glfwGetWindowSize(window->PlatformWindowHandle, &window->Width, &window->Height);
+        glfwGetFramebufferSize(window->PlatformWindowHandle, &window->FramebufferWidth, &window->FramebufferHeight);
     }
 
     if (!Opts->Focused) {
-        SetWindowPos(State->PrimaryWindow->PlatformWindowState->hWindow, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        SetWindowPos(window->PlatformWindowState->hWindow, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
 
-    return State->PrimaryWindow;
+    if (Opts->Primary) {
+        State->PrimaryWindow = window;
+    }
+
+    return window;
 }
 
-void Platform::DestroyPlatformWindow(Window* Window) {
-    RemovePropW(State->PrimaryWindow->PlatformWindowState->hWindow, KRAFT_WINDOW_PROPERTY);
-    State->PrimaryWindow->Destroy();
+void Platform::DestroyPlatformWindow(Window* window) {
+    if (State->PrimaryWindow == window) {
+        State->PrimaryWindow = nullptr;
+    }
 
-    Free(State->PrimaryWindow->PlatformWindowState);
-    Free(State->PrimaryWindow);
+    RemovePropW(window->PlatformWindowState->hWindow, KRAFT_WINDOW_PROPERTY);
+    window->Destroy();
+
+    Free(window->PlatformWindowState);
+    Free(window);
 }
 
 static wchar_t* DialogPushWide(ArenaAllocator* arena, const char* text) {
@@ -1134,20 +1147,6 @@ static wchar_t* DialogPushFilter(ArenaAllocator* arena, const char* filter) {
     }
 
     return wide;
-}
-
-static String8 DialogPushUtf8(ArenaAllocator* arena, const wchar_t* wide) {
-    int utf8_length = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-    if (utf8_length <= 0)
-        utf8_length = 1;
-
-    String8 result;
-    result.ptr = ArenaPushArrayNoZero(arena, u8, (u64)utf8_length);
-    WideCharToMultiByte(CP_UTF8, 0, wide, -1, result.str, utf8_length, nullptr, nullptr);
-    result.count = (u64)utf8_length - 1;
-    result.str[result.count] = 0;
-
-    return result;
 }
 
 static HWND DialogOwnerWindow() {
@@ -1192,7 +1191,7 @@ bool Platform::OpenFolderDialog(ArenaAllocator* arena, const char* title, String
         if (SUCCEEDED(dialog->GetResult(&item))) {
             PWSTR chosen = nullptr;
             if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &chosen))) {
-                *out_path = DialogPushUtf8(arena, chosen);
+                *out_path = String8FromWide(arena, chosen);
                 CoTaskMemFree(chosen);
                 ok = true;
             }
@@ -1223,7 +1222,7 @@ bool Platform::OpenFileDialog(ArenaAllocator* arena, const char* filter, String8
 
     bool ok = GetOpenFileNameW(&dialog) != 0;
     if (ok)
-        *out_path = DialogPushUtf8(arena, path_buffer);
+        *out_path = String8FromWide(arena, path_buffer);
     ScratchEnd(scratch);
 
     return ok;
@@ -1250,7 +1249,7 @@ bool Platform::OpenFilesDialog(ArenaAllocator* arena, const char* filter, String
         wchar_t* first_name = buffer + lstrlenW(buffer) + 1;
         if (*first_name == 0) {
             *out_paths = ArenaPushArray(arena, String8, 1);
-            (*out_paths)[0] = DialogPushUtf8(arena, buffer);
+            (*out_paths)[0] = String8FromWide(arena, buffer);
             *out_count = 1;
         } else {
             u32 count = 0;
@@ -1258,9 +1257,9 @@ bool Platform::OpenFilesDialog(ArenaAllocator* arena, const char* filter, String
                 count++;
             }
             *out_paths = ArenaPushArray(arena, String8, count);
-            String8 folder = DialogPushUtf8(scratch.arena, buffer);
+            String8 folder = String8FromWide(scratch.arena, buffer);
             for (wchar_t* name = first_name; *name; name += lstrlenW(name) + 1) {
-                String8 file = DialogPushUtf8(scratch.arena, name);
+                String8 file = String8FromWide(scratch.arena, name);
                 (*out_paths)[(*out_count)++] = StringFormat(arena, "%S\\%S", folder, file);
             }
         }
@@ -1289,7 +1288,7 @@ bool Platform::SaveFileDialog(ArenaAllocator* arena, const char* filter, const c
 
     bool ok = GetSaveFileNameW(&dialog) != 0;
     if (ok)
-        *out_path = DialogPushUtf8(arena, path_buffer);
+        *out_path = String8FromWide(arena, path_buffer);
     ScratchEnd(scratch);
 
     return ok;
