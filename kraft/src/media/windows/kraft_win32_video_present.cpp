@@ -176,7 +176,8 @@ b32 VideoPresenterOpen(VideoPresenter* present, Window* window, ID3D11Device* de
     }
 
     if (FAILED(result)) {
-        KERROR("[present] the window's shaders could not be set up: 0x%08X", (unsigned)result);
+        KERROR("[present] The window's shaders could not be set up: 0x%08X", (unsigned)result);
+        VideoPresenterClose(present);
         return false;
     }
 
@@ -199,7 +200,7 @@ static void VideoPresenterDump(VideoPresenter* present, const char* path) {
     ID3D11Texture2D* staging = nullptr;
 
     if (FAILED(present->device->CreateTexture2D(&description, nullptr, &staging))) {
-        KERROR("[present] what the window shows cannot be read back");
+        KERROR("[present] What the window shows cannot be read back");
         return;
     }
 

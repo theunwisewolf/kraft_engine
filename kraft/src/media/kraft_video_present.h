@@ -106,7 +106,7 @@ struct VideoPresenter {
 // Gets ready to draw into `window`: makes the shaders, and on the Mac the Metal layer, which the main thread puts in
 // the window a little later
 // Windows makes the swap chain at the first VideoPresenterDraw
-// Returns false, with the reason logged, when the GPU objects cannot be made; call VideoPresenterClose either way
+// Returns false, with the reason logged and nothing left to close, when the GPU objects cannot be made
 b32 VideoPresenterOpen(VideoPresenter* presenter, Window* window, MediaDevice* device, MediaContext* context, const VideoPresenterOptions* options);
 
 // Draws `picture` as large as fits the window, keeping its shape with black bars, and shows it
