@@ -77,8 +77,8 @@ KRAFT_API void* Realloc(void* region, u64 old_size, u64 size, MemoryTag tag);
 KRAFT_API void* Realloc(void* region, u64 size);
 
 KRAFT_API
-void* Malloc(uint64_t size);
-void* Malloc(uint64_t size, MemoryTag tag, bool zero = false);
+void* Malloc(u64 size);
+void* Malloc(u64 size, MemoryTag tag, bool zero = false);
 KRAFT_API void MemoryTrackCommit(u64 size, MemoryTag tag);
 KRAFT_API void MemoryTrackDecommit(u64 size, MemoryTag tag);
 KRAFT_API void Free(void* region);

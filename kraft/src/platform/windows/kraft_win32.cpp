@@ -157,19 +157,19 @@ void Platform::Shutdown() {
 // Memory Specific Functions
 // ------------------------------------------
 
-void* Platform::MemReserve(uint64_t size) {
+void* Platform::MemReserve(u64 size) {
     return VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_READWRITE);
 }
 
-bool Platform::MemCommit(void* address, uint64_t size) {
+bool Platform::MemCommit(void* address, u64 size) {
     return VirtualAlloc(address, size, MEM_COMMIT, PAGE_READWRITE) != nullptr;
 }
 
-void Platform::MemDecommit(void* address, uint64_t size) {
+void Platform::MemDecommit(void* address, u64 size) {
     VirtualFree(address, size, MEM_DECOMMIT);
 }
 
-void Platform::MemRelease(void* address, uint64_t size) {
+void Platform::MemRelease(void* address, u64 size) {
     (void)size;
     VirtualFree(address, 0, MEM_RELEASE);
 }
@@ -198,8 +198,8 @@ u64 Platform::MemResidentBytes(void* address, u64 size) {
     return resident;
 }
 
-uint64_t Platform::MemPageSize() {
-    static uint64_t page_size = 0;
+u64 Platform::MemPageSize() {
+    static u64 page_size = 0;
     if (page_size == 0) {
         SYSTEM_INFO info = {};
         GetSystemInfo(&info);
@@ -209,11 +209,11 @@ uint64_t Platform::MemPageSize() {
     return page_size;
 }
 
-void* Platform::Malloc(uint64_t size, bool aligned) {
+void* Platform::Malloc(u64 size, bool aligned) {
     return malloc(size);
 }
 
-void* Platform::Realloc(void* region, uint64_t size, bool aligned) {
+void* Platform::Realloc(void* region, u64 size, bool aligned) {
     return realloc(region, size);
 }
 
@@ -221,27 +221,27 @@ void Platform::Free(void* region) {
     free(region);
 }
 
-void* Platform::MemZero(void* region, uint64_t size) {
+void* Platform::MemZero(void* region, u64 size) {
     return memset(region, 0, size);
 }
 
-void* Platform::MemCpy(void* dst, const void* src, uint64_t size) {
+void* Platform::MemCpy(void* dst, const void* src, u64 size) {
     return memcpy(dst, src, size);
 }
 
-void* Platform::MemSet(void* region, int value, uint64_t size) {
+void* Platform::MemSet(void* region, int value, u64 size) {
     return memset(region, value, size);
 }
 
-int Platform::MemCmp(const void* a, const void* b, uint64_t size) {
+int Platform::MemCmp(const void* a, const void* b, u64 size) {
     return memcmp(a, b, size);
 }
 
-void* Platform::MemMove(void* dst, const void* src, uint64_t size) {
+void* Platform::MemMove(void* dst, const void* src, u64 size) {
     return memmove(dst, src, size);
 }
 
-const void* Platform::MemChr(const void* region, int value, uint64_t size) {
+const void* Platform::MemChr(const void* region, int value, u64 size) {
     return memchr(region, value, size);
 }
 

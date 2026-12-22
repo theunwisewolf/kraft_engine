@@ -657,14 +657,14 @@ static void MacTlsTimes(ConnectionPlatform* platform, ConnectionTimes* out_times
       if (report) {
           nw_establishment_report_enumerate_resolutions(
               report,
-              ^bool(nw_report_resolution_source_t source, uint64_t milliseconds, uint32_t endpoint_count, nw_endpoint_t successful, nw_endpoint_t preferred) {
+              ^bool(nw_report_resolution_source_t source, u64 milliseconds, u32 endpoint_count, nw_endpoint_t successful, nw_endpoint_t preferred) {
                 times.dns_micros += milliseconds * 1000;
                 return true;
               }
           );
           nw_protocol_definition_t tcp = nw_protocol_copy_tcp_definition();
           nw_protocol_definition_t tls = nw_protocol_copy_tls_definition();
-          nw_establishment_report_enumerate_protocols(report, ^bool(nw_protocol_definition_t protocol, uint64_t handshake_milliseconds, uint64_t handshake_rtt_milliseconds) {
+          nw_establishment_report_enumerate_protocols(report, ^bool(nw_protocol_definition_t protocol, u64 handshake_milliseconds, u64 handshake_rtt_milliseconds) {
             if (nw_protocol_definition_is_equal(protocol, tcp)) {
                 times.connect_micros = handshake_milliseconds * 1000;
             } else if (nw_protocol_definition_is_equal(protocol, tls)) {

@@ -10,7 +10,7 @@ MemoryStats::~MemoryStats() {
     }
 }
 
-KRAFT_API MemoryBlock MallocBlock(uint64_t size, MemoryTag tag, bool zero) {
+KRAFT_API MemoryBlock MallocBlock(u64 size, MemoryTag tag, bool zero) {
     g_MemoryStats.Allocated += size;
     g_MemoryStats.AllocationsByTag[tag] += size;
 
@@ -22,7 +22,7 @@ KRAFT_API MemoryBlock MallocBlock(uint64_t size, MemoryTag tag, bool zero) {
     return {(u8*)region, size, tag};
 }
 
-KRAFT_API MemoryBlock ReallocBlock(MemoryBlock block, uint64_t size) {
+KRAFT_API MemoryBlock ReallocBlock(MemoryBlock block, u64 size) {
     g_MemoryStats.Allocated += size - block.Size;
     g_MemoryStats.AllocationsByTag[block.Tag] += size - block.Size;
 
@@ -40,11 +40,11 @@ KRAFT_API void FreeBlock(MemoryBlock block) {
     Platform::Free(block.Data);
 }
 
-KRAFT_API void* Malloc(uint64_t size) {
+KRAFT_API void* Malloc(u64 size) {
     return Platform::Malloc(size, false);
 }
 
-KRAFT_API void* Malloc(uint64_t size, MemoryTag tag, bool zero) {
+KRAFT_API void* Malloc(u64 size, MemoryTag tag, bool zero) {
     g_MemoryStats.Allocated += size;
     g_MemoryStats.AllocationsByTag[tag] += size;
 
@@ -81,7 +81,7 @@ KRAFT_API void Free(void* region) {
     Platform::Free(region);
 }
 
-KRAFT_API void Free(void* region, uint64_t size, MemoryTag tag) {
+KRAFT_API void Free(void* region, u64 size, MemoryTag tag) {
     g_MemoryStats.Allocated -= size;
     g_MemoryStats.AllocationsByTag[tag] -= size;
 
