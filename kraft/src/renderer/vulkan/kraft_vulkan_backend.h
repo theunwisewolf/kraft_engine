@@ -2,6 +2,12 @@
 
 #include <core/kraft_core.h>
 
+#ifndef KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+#define KRAFT_ENABLE_VK_DYNAMIC_RENDERING 1
+#endif
+
+#define KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES 3
+
 namespace kraft {
 
 struct Texture;
@@ -61,6 +67,9 @@ struct VulkanRendererBackend
 
     static void SetDeviceData(GPUDevice* device);
 };
+
+struct ResourceManager* CreateVulkanResourceManager(ArenaAllocator* arena);
+void DestroyVulkanResourceManager(struct ResourceManager* resource_manager);
 
 } // namespace r
 
