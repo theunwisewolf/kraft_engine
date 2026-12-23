@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/kraft_core.h"
+#include <renderer/gpu/kraft_gpu.h>
 
 namespace kraft {
 
@@ -69,7 +70,6 @@ struct RendererPrepareFrameStats
     f64  material_stage_memcpy_ms = 0.0;
     f64  material_upload_ms = 0.0;
     f64  texture_update_ms = 0.0;
-    f64  allocator_reset_ms = 0.0;
     u32  dirty_texture_count = 0;
     bool materials_uploaded = false;
 };
@@ -84,7 +84,6 @@ struct RendererSurfaceStats
     f64 global_ubo_copy_ms = 0.0;
     f64 set_active_variant_ms = 0.0;
     f64 sort_ms = 0.0;
-    f64 initial_shader_bind_ms = 0.0;
     f64 global_properties_ms = 0.0;
     f64 pipeline_switch_ms = 0.0;
     f64 custom_bind_group_ms = 0.0;
@@ -138,13 +137,6 @@ struct RendererStats
     RendererFrameStats last_completed_frame;
 };
 
-enum RendererCaptureStatus
-{
-    RENDERER_CAPTURE_WAITING,
-    RENDERER_CAPTURE_TAKEN,
-    RENDERER_CAPTURE_FAILED,
-};
-
 struct RendererFrontend
 {
     struct RendererOptions* Settings;
@@ -154,8 +146,9 @@ struct RendererFrontend
 
     void Init();
     void DrawSingle(Shader* shader, GlobalShaderData* global_ubo, u32 geometry_id);
-    void OnResize(int width, int height);
-    void PrepareFrame();
+    // Starts a frame, and uploads the materials and textures that changed
+    // Returns false if there's nothing to draw into, such as when the window is minimized; skip the frame then
+    bool PrepareFrame();
 
     RenderSurface* GetMainSurface();
     void           BeginMainRenderpass();
@@ -163,11 +156,11 @@ struct RendererFrontend
 
     // Asks for the pixels of the next frame EndMainRenderpass shows; needs RendererOptions::allow_frame_capture
     // That EndMainRenderpass then waits for the GPU to finish the frame, so it doesn't overlap the next one
-    void                  CaptureNextFrame();
+    void               CaptureNextFrame();
     // Hands over the frame CaptureNextFrame asked for, once EndMainRenderpass has shown it
     // The pixels are RGBA with alpha 255, the top row first, *out_width * *out_height * 4 bytes
     // They stay valid until the next CaptureNextFrame, or until the renderer is destroyed
-    RendererCaptureStatus TakeCapture(u8** out_pixels, u32* out_width, u32* out_height);
+    FrameCaptureStatus TakeCapture(u8** out_pixels, u32* out_width, u32* out_height);
 
     // API
     void CreateRenderPipeline(Shader* shader);
@@ -180,6 +173,7 @@ struct RendererFrontend
     bool UpdateGeometry(Geometry* geometry, u32 vertex_count, const void* vertices, u32 vertex_size, u32 index_count, const void* indices, const u32 index_size);
 
     RenderSurface CreateRenderSurface(String8 name, u32 width, u32 height, bool has_color = true, bool has_depth = false, bool depth_sample = false);
+    // Makes the surface's textures again at the new size, so their handles change; nothing happens if either is 0
     RenderSurface ResizeRenderSurface(RenderSurface& surface, u32 width, u32 height);
 
     // Bump-allocates vertex + index space from the per-frame host-visible dynamic buffers.

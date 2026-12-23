@@ -480,11 +480,11 @@ static bool LoadMaterialFromFileInternal(ArenaAllocator* arena, String8 file_pat
 
                                 if (prop_key.MatchesKeyword(S("filter"))) {
                                     if (value.MatchesKeyword(S("nearest")) || value.MatchesKeyword(S("point"))) {
-                                        sampler_description.MinFilter = r::TextureFilter::Nearest;
-                                        sampler_description.MagFilter = r::TextureFilter::Nearest;
+                                        sampler_description.min_filter = r::TextureFilter::Nearest;
+                                        sampler_description.mag_filter = r::TextureFilter::Nearest;
                                     } else if (value.MatchesKeyword(S("linear"))) {
-                                        sampler_description.MinFilter = r::TextureFilter::Linear;
-                                        sampler_description.MagFilter = r::TextureFilter::Linear;
+                                        sampler_description.min_filter = r::TextureFilter::Linear;
+                                        sampler_description.mag_filter = r::TextureFilter::Linear;
                                     } else {
                                         KERROR("Invalid filter value '%S'. Expected: nearest, point, linear", value.text);
                                     }
@@ -503,22 +503,22 @@ static bool LoadMaterialFromFileInternal(ArenaAllocator* arena, String8 file_pat
                                         continue;
                                     }
 
-                                    sampler_description.WrapModeU = mode;
-                                    sampler_description.WrapModeV = mode;
-                                    sampler_description.WrapModeW = mode;
+                                    sampler_description.wrap_mode_u = mode;
+                                    sampler_description.wrap_mode_v = mode;
+                                    sampler_description.wrap_mode_w = mode;
                                 } else if (prop_key.MatchesKeyword(S("anisotropy"))) {
                                     if (value.MatchesKeyword(S("true"))) {
-                                        sampler_description.AnisotropyEnabled = true;
+                                        sampler_description.anisotropy_enabled = true;
                                     } else if (value.MatchesKeyword(S("false"))) {
-                                        sampler_description.AnisotropyEnabled = false;
+                                        sampler_description.anisotropy_enabled = false;
                                     } else {
                                         KERROR("Invalid anisotropy value '%S'. Expected: true, false", value.text);
                                     }
                                 } else if (prop_key.MatchesKeyword(S("mipmap"))) {
                                     if (value.MatchesKeyword(S("nearest"))) {
-                                        sampler_description.MipMapMode = r::TextureMipMapMode::Nearest;
+                                        sampler_description.mip_map_mode = r::TextureMipMapMode::Nearest;
                                     } else if (value.MatchesKeyword(S("linear"))) {
-                                        sampler_description.MipMapMode = r::TextureMipMapMode::Linear;
+                                        sampler_description.mip_map_mode = r::TextureMipMapMode::Linear;
                                     } else {
                                         KERROR("Invalid mipmap value '%S'. Expected: nearest, linear", value.text);
                                     }

@@ -44,7 +44,7 @@ static void _createDefaultTextures();
 
 static r::Format::Enum FormatFromChannels(u8 channels) {
     if (channels == 1) {
-        return r::Format::RED;
+        return r::Format::R8_UNORM;
     }
 
     if (channels == 3) {
@@ -117,10 +117,10 @@ r::Handle<Texture> TextureSystem::AcquireTexture(String8 name, bool auto_release
 
     r::Handle<Texture> handle = TextureSystem::CreateTextureWithData(
         {
-            .DebugName = texture_path_null_terminated.str,
-            .Dimensions = {(f32)width, (f32)height, 1, (f32)desired_channels},
-            .Format = FormatFromChannels(desired_channels),
-            .Usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
+            .debug_name = texture_path_null_terminated.str,
+            .dimensions = {(f32)width, (f32)height, 1, (f32)desired_channels},
+            .format = FormatFromChannels(desired_channels),
+            .usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
         },
         texture_data
     );
@@ -142,10 +142,10 @@ r::Handle<Texture> TextureSystem::AcquireTextureWithData(String8 name, u8* data,
 
     r::Handle<Texture> resource = TextureSystem::CreateTextureWithData(
         {
-            .DebugName = debug_name,
-            .Dimensions = {(f32)width, (f32)height, 1, (f32)channels},
-            .Format = FormatFromChannels(channels),
-            .Usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
+            .debug_name = debug_name,
+            .dimensions = {(f32)width, (f32)height, 1, (f32)channels},
+            .format = FormatFromChannels(channels),
+            .usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
         },
         data
     );
@@ -193,16 +193,12 @@ void TextureSystem::ReleaseTexture(r::Handle<Texture> handle) {
 }
 
 r::Handle<Texture> TextureSystem::CreateTextureWithData(r::TextureDescription description, const u8* data) {
-    description.Usage |= r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST;
+    description.usage |= r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST;
     r::Handle<Texture> handle = r::ResourceManager->CreateTexture(description);
 
     KASSERT(!handle.IsInvalid());
 
-    u64 size = (u64)(description.Dimensions.x * description.Dimensions.y * description.Dimensions.z * description.Dimensions.w);
-    r::BufferView staging_buf = r::ResourceManager->CreateTempBuffer(size);
-    MemCpy(staging_buf.Ptr, data, size);
-
-    if (!r::ResourceManager->UploadTexture(handle, staging_buf.GPUBuffer, staging_buf.Offset)) {
+    if (!r::ResourceManager->WriteTexture(handle, data)) {
         KERROR("Texture upload failed");
         // TODO (amn): Delete texture handle
     } else {
@@ -306,10 +302,10 @@ static void _createDefaultTextures() {
 
     r::Handle<Texture> TextureResource = TextureSystem::CreateTextureWithData(
         {
-            .DebugName = "Default-Diffuse-Texture",
-            .Dimensions = {(f32)width, (f32)height, 1, (f32)channels},
-            .Format = r::Format::RGBA8_UNORM,
-            .Usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
+            .debug_name = "Default-Diffuse-Texture",
+            .dimensions = {(f32)width, (f32)height, 1, (f32)channels},
+            .format = r::Format::RGBA8_UNORM,
+            .usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
         },
         TextureData.Memory
     );

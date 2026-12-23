@@ -5,7 +5,7 @@
 namespace kraft {
 
 static void ReleaseShaderInternal(u32 Index);
-static u32 AddUniform(Shader* shader, String8 name, u32 location, u32 offset, u32 size, r::ShaderDataType data_type, r::ShaderUniformScope::Enum scope);
+static u32  AddUniform(Shader* shader, String8 name, u32 location, u32 offset, u32 size, r::ShaderDataType data_type, r::ShaderUniformScope::Enum scope);
 static void BuildUniformCache(Shader* shader);
 
 static ShaderSystemState* shader_system_state = nullptr;
@@ -35,8 +35,12 @@ void ShaderSystem::Init(u32 max_shader_count) {
 void ShaderSystem::Shutdown() {
     fs::DirectoryWatchStop(shader_system_state->watch);
 
-    // Free the default shader
-    ReleaseShaderInternal(0);
+    // Pipelines have to be destroyed before the device, so unload every shader, even ones materials still use
+    for (u32 i = 0; i < shader_system_state->max_shader_count; i++) {
+        if (shader_system_state->shaders[i].shader.RendererData) {
+            g_Renderer->DestroyRenderPipeline(&shader_system_state->shaders[i].shader);
+        }
+    }
 
     DestroyArena(shader_system_state->arena);
 
@@ -104,7 +108,7 @@ static void BuildUniformCache(Shader* shader) {
     shader->UniformCacheMapping = FlatHashMap<u64, u32>();
     shader->UniformCache = Array<ShaderUniform>();
 
-    const shaderfx::ShaderEffect& Effect = shader->ShaderEffect;
+    const shaderfx::ShaderEffect&      Effect = shader->ShaderEffect;
     const shaderfx::VariantDefinition& variant0 = Effect.variants[0];
     shader->UniformCache.Reserve(global_resource_bindings_count + (variant0.resources != nullptr ? variant0.resources->binding_count : 0) + variant0.contant_buffers->field_count);
 
@@ -114,7 +118,7 @@ static void BuildUniformCache(Shader* shader) {
         for (int j = 0; j < Effect.global_resources[i].binding_count; j++) {
             const auto& binding = resource_bindings[j];
             if (binding.type == r::ResourceType::UniformBuffer) {
-                u32 cursor = 0;
+                u32         cursor = 0;
                 const auto& buffer_definition = Effect.uniform_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
@@ -123,7 +127,7 @@ static void BuildUniformCache(Shader* shader) {
                     cursor += r::ShaderDataType::SizeOf(field.type);
                 }
             } else if (binding.type == r::ResourceType::StorageBuffer) {
-                u32 cursor = 0;
+                u32         cursor = 0;
                 const auto& buffer_definition = Effect.storage_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
@@ -141,7 +145,7 @@ static void BuildUniformCache(Shader* shader) {
         for (int j = 0; j < Effect.local_resources[i].binding_count; j++) {
             const auto& binding = resource_bindings[j];
             if (binding.type == r::ResourceType::UniformBuffer) {
-                u32 cursor = 0;
+                u32         cursor = 0;
                 const auto& buffer_definition = Effect.uniform_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
@@ -150,7 +154,7 @@ static void BuildUniformCache(Shader* shader) {
                     cursor += r::ShaderDataType::SizeOf(field.type);
                 }
             } else if (binding.type == r::ResourceType::StorageBuffer) {
-                u32 cursor = 0;
+                u32         cursor = 0;
                 const auto& buffer_definition = Effect.storage_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
@@ -166,7 +170,7 @@ static void BuildUniformCache(Shader* shader) {
     u32 offset = 0;
     for (u64 i = 0; i < variant0.contant_buffers->field_count; i++) {
         auto& buffer_def = variant0.contant_buffers->fields[i];
-        u32 aligned_size = (u32)math::AlignUp(r::ShaderDataType::SizeOf(buffer_def.type), 4);
+        u32   aligned_size = (u32)math::AlignUp(r::ShaderDataType::SizeOf(buffer_def.type), 4);
         AddUniform(shader, buffer_def.name, 0, offset, aligned_size, r::ShaderDataType::Invalid(), r::ShaderUniformScope::Local);
         offset += aligned_size;
     }
@@ -257,7 +261,7 @@ void ShaderSystem::ProcessHotReload() {
         return;
     }
 
-    TempArena scratch = ScratchBegin(&shader_system_state->arena, 1);
+    TempArena                 scratch = ScratchBegin(&shader_system_state->arena, 1);
     fs::DirectoryWatchChanges changes = fs::DirectoryWatchTakeChanges(shader_system_state->watch, scratch.arena);
     for (u32 i = 0; i < changes.path_count; i++) {
         if (!StringEndsWith(changes.paths[i], String8Raw(".kfx"))) {
@@ -343,6 +347,11 @@ Shader* ShaderSystem::Bind(Shader* shader) {
         }
 
         variant_index = (u32)idx;
+    }
+
+    // It has no pipelines if reloading it failed
+    if (variant_index >= shader->PipelineCount) {
+        return nullptr;
     }
 
     g_Renderer->UseShader(shader, variant_index);

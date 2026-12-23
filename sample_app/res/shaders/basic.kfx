@@ -39,8 +39,8 @@ Shader Basic
 
         global Resource GlobalResources
         {
-            UniformBuffer GlobalUniformBuffer    Stage(Fragment) Set(0) Binding(0);
-            Sampler       ShadowMap              Stage(All) Set(3) Binding(0);
+            UniformBuffer          GlobalUniformBuffer    Stage(Fragment) Set(0) Binding(0);
+            CombinedTextureSampler ShadowMap              Stage(All) Set(3) Binding(0);
         }
 
         // Constant buffers/Push constants

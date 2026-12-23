@@ -32,20 +32,16 @@ static void BeginTickStatsFrame() {
 #if defined(KRAFT_GUI_APP)
 static bool WindowResizeListener(EventType type, void* sender, void* listener, EventData event_data) {
     EventDataResize data = *(EventDataResize*)(&event_data);
-    u32 Width = data.width;
-    u32 Height = data.height;
+    u32 width = data.width;
+    u32 height = data.height;
 
-    if (Width == 0 && Height == 0) {
+    if (width == 0 && height == 0) {
         KINFO("[Engine]: Application suspended");
         Engine::suspended = true;
     } else {
         if (Engine::suspended) {
             KINFO("[Engine]: Application resumed");
             Engine::suspended = false;
-        }
-
-        if (g_Renderer) {
-            g_Renderer->OnResize(Width, Height);
         }
     }
 

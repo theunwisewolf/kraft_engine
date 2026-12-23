@@ -3,10 +3,9 @@
 #include "kraft_includes.h"
 
 #include <kraft_types.h>
+#include <renderer/kraft_graphics_device.h>
 
 #include "radsort/radsort.h"
-
-#define KRAFT_DYNAMIC_GEOMETRY_USE_HOST_VISIBLE_BUFFER 1
 
 namespace kraft {
 r::RendererFrontend* g_Renderer = nullptr;
@@ -14,8 +13,6 @@ r::GPUDevice*        g_Device = nullptr;
 } // namespace kraft
 
 namespace kraft::r {
-
-struct ResourceManager* ResourceManager = nullptr;
 
 static RendererFrameStats& CurrentFrameStats() {
     return g_Renderer->Stats.current_frame;
@@ -46,7 +43,7 @@ static void BeginStatsFrame(RendererFrontend* renderer) {
             KINFO(
                 "  Begin: %.3f ms (%u) | Submit: %.3f ms (%u) | End: %.3f ms (%u)", surf.begin_total_ms, surf.begin_count, surf.submit_total_ms, surf.submit_count, surf.end_total_ms, surf.end_count
             );
-            KINFO("  Sort: %.3f | InitShaderBind: %.3f | GlobalProps: %.3f (%u)", surf.sort_ms, surf.initial_shader_bind_ms, surf.global_properties_ms, surf.global_properties_count);
+            KINFO("  Sort: %.3f | GlobalProps: %.3f (%u)", surf.sort_ms, surf.global_properties_ms, surf.global_properties_count);
             KINFO("  PipelineSwitch: %.3f (%u) | CustomBindGroup: %.3f (%u)", surf.pipeline_switch_ms, surf.pipeline_bind_count, surf.custom_bind_group_ms, surf.custom_bind_group_bind_count);
             KINFO("  LocalProps: %.3f (%u) | DrawGeometry: %.3f (%u)", surf.local_properties_ms, surf.local_properties_count, surf.draw_geometry_ms, surf.draw_call_count);
             KINFO("  BeginSurface: %.3f | EndSurface: %.3f | ResetVariant: %.3f", surf.begin_surface_ms, surf.end_surface_ms, surf.reset_active_variant_ms);
@@ -69,145 +66,16 @@ static void BeginStatsFrame(RendererFrontend* renderer) {
     renderer->Stats.current_frame.frame_id = ++renderer->StatsFrameCounter;
 }
 
-// For drawing dynamic geometry, this represents a single "block" in the chain
-// of allocated memory blocks
-struct DynamicGeometryBlock
-{
-#if KRAFT_DYNAMIC_GEOMETRY_USE_HOST_VISIBLE_BUFFER
-    Handle<Buffer> buffer;
-    u8*            mapped;
-#else
-    Handle<Buffer> gpu_buffer;
-    Handle<Buffer> staging_buffer;
-#endif
-
-    u32                   used_bytes;
-    DynamicGeometryBlock* next;
-};
-
-// Dynamic geometry allocator
-// Allocates 4 MB blocks, one vertex and one index chain per frame
-// Blocks are host-visible so we don't need a staging buffer and grow on demand via a linked-list
-struct DynamicGeometryAllocator
-{
-    DynamicGeometryBlock* head = nullptr;
-    DynamicGeometryBlock* current = nullptr;
-
-    u32 offset = 0;
-    u32 capacity = 0;
-    u64 usage_flags = 0;
-    u64 memory_flags = 0;
-
-    struct Result
-    {
-        u8*            ptr;
-        Handle<Buffer> buffer;
-        u32            byte_offset;
-    };
-
-    // Rewind to the head block and reset the offset
-    // Doesn't release any memory
-    void Reset() {
-        if (head) {
-            current = head;
-        }
-
-        DynamicGeometryBlock* block = head;
-        while (block) {
-            block->used_bytes = 0;
-            block = block->next;
-        }
-
-        offset = 0;
-    }
-
-    DynamicGeometryBlock* AllocateNewBlock(ArenaAllocator* arena) {
-        DynamicGeometryBlock* block = ArenaPush(arena, DynamicGeometryBlock);
-
-#if KRAFT_DYNAMIC_GEOMETRY_USE_HOST_VISIBLE_BUFFER
-        Handle<Buffer> buffer = ResourceManager->CreateBuffer({
-            .Size = capacity,
-            .UsageFlags = usage_flags,
-            .MemoryPropertyFlags = memory_flags,
-            .MapMemory = true,
-        });
-
-        KASSERT(buffer != Handle<Buffer>::Invalid());
-
-        block->buffer = buffer;
-        block->mapped = ResourceManager->GetBufferData(buffer);
-#else
-        block->gpu_buffer = ResourceManager->CreateBuffer({
-            .Size = capacity,
-            .UsageFlags = usage_flags,
-            .MemoryPropertyFlags = memory_flags,
-        });
-
-        block->staging_buffer = ResourceManager->CreateBuffer({
-            .Size = capacity,
-            .UsageFlags = BUFFER_USAGE_FLAGS_TRANSFER_SRC,
-            .MemoryPropertyFlags = MEMORY_PROPERTY_FLAGS_HOST_VISIBLE | MEMORY_PROPERTY_FLAGS_HOST_COHERENT,
-            .MapMemory = true,
-        });
-#endif
-
-        block->used_bytes = 0;
-        block->next = nullptr;
-
-        return block;
-    }
-
-    // Bump-allocate 'size' bytes with the given alignment
-    // Returns a pointer into mapped GPU memory
-    Result Alloc(ArenaAllocator* arena, u32 size, u32 alignment) {
-        KASSERTM(size <= capacity, "Single dynamic geometry allocation exceeds block capacity");
-
-        // Ensure we have at least one block
-        if (!current) {
-            head = current = AllocateNewBlock(arena);
-        }
-
-        u32 aligned_offset = (u32)math::AlignUp((u64)offset, (u64)alignment);
-
-        // Doesn't fit in current block? Try the next block
-        if (aligned_offset + size > capacity) {
-            // Allocate a new block if one isn't available
-            if (!current->next) {
-                DynamicGeometryBlock* new_block = AllocateNewBlock(arena);
-                current->next = new_block;
-            }
-
-            current = current->next;
-            aligned_offset = 0;
-        }
-
-        offset = aligned_offset + size;
-        current->used_bytes = offset;
-
-#if KRAFT_DYNAMIC_GEOMETRY_USE_HOST_VISIBLE_BUFFER
-        return {
-            .ptr = current->mapped + aligned_offset,
-            .buffer = current->buffer,
-            .byte_offset = aligned_offset,
-        };
-#else
-        u8* buffer_data = ResourceManager->GetBufferData(current->staging_buffer);
-        return {
-            .ptr = buffer_data + aligned_offset, // We want to copy on the staging buffer
-            .buffer = current->gpu_buffer, // But for the final "buffer device address" calculation, we want to use the device local buffer
-            .byte_offset = aligned_offset,
-        };
-#endif
-    }
-};
-
 struct RendererFrontendPrivate
 {
     RendererBackend* backend = nullptr;
+    GraphicsDevice*  device = nullptr;
     ArenaAllocator*  arena;
     ArenaAllocator*  frame_arena;
-    int              current_frame_index = -1;
+    // False when the last PrepareFrame had nothing to draw into
+    bool             frame_started = false;
 
+    // Its size and targets are the frame's
     RenderSurface main_surface;
 
     // For static geometry
@@ -217,17 +85,11 @@ struct RendererFrontendPrivate
     u32            current_index_buffer_offset;
     Handle<Buffer> global_ubo_buffer;
     Handle<Buffer> materials_gpu_buffer;
-    Handle<Buffer> materials_staging_buffer[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
 
-    // Per-frame dynamic geometry
-    DynamicGeometryAllocator dynamic_vertex_buffer_allocator[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
-    DynamicGeometryAllocator dynamic_index_buffer_allocator[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
-
-    // Whether CaptureNextFrame asked for a frame, and whether EndMainRenderpass has shown it since
-    bool         capture_asked;
-    bool         capture_drawn;
     FrameCapture capture;
 } renderer_data_internal;
+
+static const Vec4f g_clear_color = {0x1a / 255.0f, 0x1a / 255.0f, 0x1a / 255.0f, 1.0f};
 
 static inline u64 MakeSortKey(u16 render_queue, u16 pipeline_id, u16 material_idx, u16 sequence) {
     return ((u64)render_queue << 48) | ((u64)pipeline_id << 32) | ((u64)material_idx << 16) | (u64)sequence;
@@ -261,16 +123,6 @@ void RendererFrontend::Init() {
         .SharingMode = SharingMode::Exclusive,
     });
 
-    for (int i = 0; i < KRAFT_C_ARRAY_SIZE(renderer_data_internal.materials_staging_buffer); i++) {
-        renderer_data_internal.materials_staging_buffer[i] = ResourceManager->CreateBuffer({
-            .Size = materials_buffer_size,
-            .UsageFlags = BUFFER_USAGE_FLAGS_TRANSFER_SRC,
-            .MemoryPropertyFlags = MEMORY_PROPERTY_FLAGS_HOST_VISIBLE | MEMORY_PROPERTY_FLAGS_HOST_COHERENT,
-            .SharingMode = SharingMode::Exclusive,
-            .MapMemory = true,
-        });
-    }
-
     renderer_data_internal.global_ubo_buffer = ResourceManager->CreateBuffer({
         .DebugName = "GlobalUBO",
         .Size = sizeof(GlobalShaderData),
@@ -285,46 +137,12 @@ void RendererFrontend::Init() {
         .Alignment = 16,
     });
 
-#if KRAFT_DYNAMIC_GEOMETRY_USE_HOST_VISIBLE_BUFFER
-    const u32 block_capacity = KRAFT_SIZE_MB(4);
-    for (int i = 0; i < 3; i++) {
-        renderer_data_internal.dynamic_vertex_buffer_allocator[i] = {
-            .capacity = block_capacity,
-            .usage_flags = BUFFER_USAGE_FLAGS_STORAGE_BUFFER | BUFFER_USAGE_FLAGS_SHADER_DEVICE_ADDRESS,
-            .memory_flags = MEMORY_PROPERTY_FLAGS_HOST_VISIBLE | MEMORY_PROPERTY_FLAGS_HOST_COHERENT,
-        };
-
-        renderer_data_internal.dynamic_index_buffer_allocator[i] = {
-            .capacity = block_capacity,
-            .usage_flags = BUFFER_USAGE_FLAGS_INDEX_BUFFER,
-            .memory_flags = MEMORY_PROPERTY_FLAGS_HOST_VISIBLE | MEMORY_PROPERTY_FLAGS_HOST_COHERENT,
-        };
-    }
-#else
-    const u32 block_capacity = KRAFT_SIZE_MB(4);
-    for (int i = 0; i < 3; i++) {
-        renderer_data_internal.dynamic_vertex_buffer_allocator[i] = {
-            .capacity = block_capacity,
-            .usage_flags = BUFFER_USAGE_FLAGS_STORAGE_BUFFER | BUFFER_USAGE_FLAGS_TRANSFER_DST | BUFFER_USAGE_FLAGS_SHADER_DEVICE_ADDRESS,
-            .memory_flags = MEMORY_PROPERTY_FLAGS_DEVICE_LOCAL,
-        };
-
-        renderer_data_internal.dynamic_index_buffer_allocator[i] = {
-            .capacity = block_capacity,
-            .usage_flags = BUFFER_USAGE_FLAGS_INDEX_BUFFER | BUFFER_USAGE_FLAGS_TRANSFER_DST,
-            .memory_flags = MEMORY_PROPERTY_FLAGS_DEVICE_LOCAL,
-        };
-    }
-#endif
-
     // Main swapchain surface
     renderer_data_internal.main_surface.is_swapchain = true;
     renderer_data_internal.main_surface.global_ubo = renderer_data_internal.global_ubo_buffer;
 }
 
 void RendererFrontend::DrawSingle(Shader* shader, GlobalShaderData* ubo, u32 geometry_id) {
-    // KASSERT(renderer_data_internal.current_frame_index >= 0 && renderer_data_internal.current_frame_index < 3);
-
     // MemCpy((void*)ResourceManager->GetBufferData(renderer_data_internal.global_ubo_buffer), (void*)ubo, sizeof(GlobalShaderData));
 
     // renderer_data_internal.backend->UseShader(shader, 0);
@@ -340,12 +158,7 @@ void RendererFrontend::DrawSingle(Shader* shader, GlobalShaderData* ubo, u32 geo
     // renderer_data_internal.backend->DrawGeometryData({});
 }
 
-void RendererFrontend::OnResize(int width, int height) {
-    KASSERT(renderer_data_internal.backend);
-    renderer_data_internal.backend->OnResize(width, height);
-}
-
-void RendererFrontend::PrepareFrame() {
+bool RendererFrontend::PrepareFrame() {
     BeginStatsFrame(this);
     RendererFrameStats&        frame_stats = CurrentFrameStats();
     RendererPrepareFrameStats& prepare_stats = frame_stats.prepare_frame;
@@ -358,22 +171,58 @@ void RendererFrontend::PrepareFrame() {
         KRAFT_TIMING_STATS_ACCUM(resource_end_frame_timer, prepare_stats.resource_end_frame_ms);
     }
 
+    GraphicsFrame frame = {};
     {
         KRAFT_TIMING_STATS_BEGIN(backend_prepare_frame_timer);
-        renderer_data_internal.current_frame_index = renderer_data_internal.backend->PrepareFrame();
+        renderer_data_internal.frame_started = renderer_data_internal.backend->BeginFrame(&frame);
         KRAFT_TIMING_STATS_ACCUM(backend_prepare_frame_timer, prepare_stats.backend_prepare_frame_ms);
+    }
+
+    if (!renderer_data_internal.frame_started) {
+        KRAFT_TIMING_STATS_ACCUM(prepare_timer, prepare_stats.total_ms);
+        KRAFT_TIMING_STATS_ACCUM2(frame_timer, frame_stats.total_ms, frame_stats.prepare_frame_ms);
+        return false;
+    }
+
+    // Remake the main surface's targets when the frame's size changes
+    RenderSurface& main_surface = renderer_data_internal.main_surface;
+    if (frame.width != main_surface.width || frame.height != main_surface.height) {
+        const PhysicalDeviceFormatSpecs& formats = ResourceManager->GetPhysicalDeviceFormatSpecs();
+        TextureSampleCountFlags          sample_count = (TextureSampleCountFlags)this->Settings->msaa_samples;
+        main_surface.width = frame.width;
+        main_surface.height = frame.height;
+
+        ResourceManager->DestroyTexture(main_surface.depth_pass);
+        main_surface.depth_pass = ResourceManager->CreateTexture({
+            .debug_name = "MainDepth",
+            .dimensions = {(f32)frame.width, (f32)frame.height, 1, 4},
+            .format = formats.depth_buffer_format,
+            .usage = TEXTURE_USAGE_FLAGS_DEPTH_STENCIL_ATTACHMENT,
+            .sample_count = sample_count,
+        });
+
+        if (this->Settings->msaa_samples > 1) {
+            ResourceManager->DestroyTexture(main_surface.multisampled_color);
+            main_surface.multisampled_color = ResourceManager->CreateTexture({
+                .debug_name = "MainMultisampledColor",
+                .dimensions = {(f32)frame.width, (f32)frame.height, 1, 4},
+                .format = formats.swapchain_format,
+                .usage = TEXTURE_USAGE_FLAGS_COLOR_ATTACHMENT | TEXTURE_USAGE_FLAGS_TRANSIENT_ATTACHMENT,
+                .sample_count = sample_count,
+            });
+        }
     }
 
     // Upload all the materials if dirty
     if (MaterialSystem::IsDirty()) {
-        u8*  buffer_data = ResourceManager->GetBufferData(renderer_data_internal.materials_staging_buffer[renderer_data_internal.current_frame_index]);
-        auto materials = MaterialSystem::GetMaterialsBuffer();
-        u64  materials_buffer_size = this->Settings->max_materials * this->Settings->material_buffer_size;
+        auto       materials = MaterialSystem::GetMaterialsBuffer();
+        u64        materials_buffer_size = this->Settings->max_materials * this->Settings->material_buffer_size;
+        BufferView staging = ResourceManager->CreateTempBuffer(materials_buffer_size);
 
         prepare_stats.materials_uploaded = true;
         {
             KRAFT_TIMING_STATS_BEGIN(material_stage_memcpy_timer);
-            MemCpy(buffer_data, materials, materials_buffer_size);
+            MemCpy(staging.Ptr, materials, materials_buffer_size);
             KRAFT_TIMING_STATS_ACCUM(material_stage_memcpy_timer, prepare_stats.material_stage_memcpy_ms);
         }
 
@@ -381,10 +230,10 @@ void RendererFrontend::PrepareFrame() {
             KRAFT_TIMING_STATS_BEGIN(material_upload_timer);
             ResourceManager->UploadBuffer({
                 .DstBuffer = renderer_data_internal.materials_gpu_buffer,
-                .SrcBuffer = renderer_data_internal.materials_staging_buffer[renderer_data_internal.current_frame_index],
+                .SrcBuffer = staging.GPUBuffer,
                 .SrcSize = materials_buffer_size,
                 .DstOffset = 0,
-                .SrcOffset = 0,
+                .SrcOffset = staging.Offset,
             });
             KRAFT_TIMING_STATS_ACCUM(material_upload_timer, prepare_stats.material_upload_ms);
         }
@@ -402,22 +251,13 @@ void RendererFrontend::PrepareFrame() {
         KRAFT_TIMING_STATS_ACCUM(texture_update_timer, prepare_stats.texture_update_ms);
     }
 
-    // Reset the dynamic geometry allocator for this frame
-    int frame = renderer_data_internal.current_frame_index;
-    {
-        KRAFT_TIMING_STATS_BEGIN(allocator_reset_timer);
-        renderer_data_internal.dynamic_vertex_buffer_allocator[frame].Reset();
-        renderer_data_internal.dynamic_index_buffer_allocator[frame].Reset();
-        KRAFT_TIMING_STATS_ACCUM(allocator_reset_timer, prepare_stats.allocator_reset_ms);
-    }
-
     KRAFT_TIMING_STATS_ACCUM(prepare_timer, prepare_stats.total_ms);
     KRAFT_TIMING_STATS_ACCUM2(frame_timer, frame_stats.total_ms, frame_stats.prepare_frame_ms);
+    return true;
 }
 
 DynamicGeometryAllocation RendererFrontend::AllocateDynamicGeometry(u32 vertex_count, u32 vertex_stride, u32 index_count) {
-    int frame = renderer_data_internal.current_frame_index;
-    KASSERTM(frame >= 0, "Did you forget to call PrepareFrame?");
+    KASSERTM(renderer_data_internal.frame_started, "Did you forget to call PrepareFrame?");
 
     RendererDynamicGeometryStats& dynamic_stats = CurrentFrameStats().dynamic_geometry;
     KRAFT_TIMING_STATS_BEGIN(dynamic_alloc_timer);
@@ -428,10 +268,9 @@ DynamicGeometryAllocation RendererFrontend::AllocateDynamicGeometry(u32 vertex_c
     u32 vertex_align = (u32)g_Device->min_storage_buffer_alignment;
     u32 index_align = sizeof(u32); // vkCmdBindIndexBuffer requires 4-byte alignment for UINT32
 
-    ArenaAllocator* arena = renderer_data_internal.arena;
-
-    auto vertex_ptr = renderer_data_internal.dynamic_vertex_buffer_allocator[frame].Alloc(arena, vertex_size, vertex_align);
-    auto index_ptr = renderer_data_internal.dynamic_index_buffer_allocator[frame].Alloc(arena, index_size, index_align);
+    // Vertices are read by address (vertex pulling), so they go in a storage buffer
+    BufferView vertices = ResourceManager->AllocateFrameMemory(vertex_size, vertex_align, BUFFER_USAGE_FLAGS_STORAGE_BUFFER | BUFFER_USAGE_FLAGS_SHADER_DEVICE_ADDRESS);
+    BufferView indices = ResourceManager->AllocateFrameMemory(index_size, index_align, BUFFER_USAGE_FLAGS_INDEX_BUFFER);
 
     dynamic_stats.allocation_count++;
     dynamic_stats.vertex_bytes_requested += vertex_size;
@@ -439,12 +278,12 @@ DynamicGeometryAllocation RendererFrontend::AllocateDynamicGeometry(u32 vertex_c
     KRAFT_TIMING_STATS_ACCUM(dynamic_alloc_timer, dynamic_stats.allocation_total_ms);
 
     return {
-        .vertex_buffer = vertex_ptr.buffer,
-        .index_buffer = index_ptr.buffer,
-        .vertex_byte_offset = vertex_ptr.byte_offset,
-        .index_byte_offset = index_ptr.byte_offset,
-        .vertex_ptr = vertex_ptr.ptr,
-        .index_ptr = index_ptr.ptr,
+        .vertex_buffer = vertices.GPUBuffer,
+        .index_buffer = indices.GPUBuffer,
+        .vertex_byte_offset = (u32)vertices.Offset,
+        .index_byte_offset = (u32)indices.Offset,
+        .vertex_ptr = vertices.Ptr,
+        .index_ptr = indices.Ptr,
         .vertex_count = vertex_count,
         .index_count = index_count,
         .vertex_stride = vertex_stride,
@@ -456,57 +295,45 @@ RenderSurface* RendererFrontend::GetMainSurface() {
 }
 
 void RendererFrontend::BeginMainRenderpass() {
+    if (!renderer_data_internal.frame_started) {
+        return;
+    }
+
     RendererFrameStats& frame_stats = CurrentFrameStats();
     KRAFT_TIMING_STATS_BEGIN(begin_main_renderpass_timer);
-    renderer_data_internal.backend->BeginFrame();
+    renderer_data_internal.device->BeginDrawing({
+        .into_frame = true,
+        .depth = renderer_data_internal.main_surface.depth_pass,
+        .multisampled_color = renderer_data_internal.main_surface.multisampled_color,
+        .clear_color = &g_clear_color,
+        .flip_y = true,
+    });
     KRAFT_TIMING_STATS_ACCUM2(begin_main_renderpass_timer, frame_stats.total_ms, frame_stats.begin_main_renderpass_ms);
 }
 
 void RendererFrontend::EndMainRenderpass() {
+    if (!renderer_data_internal.frame_started) {
+        return;
+    }
+
     RendererFrameStats& frame_stats = CurrentFrameStats();
     KRAFT_TIMING_STATS_BEGIN(end_main_renderpass_timer);
-    FrameCapture* capture = renderer_data_internal.capture_asked && !renderer_data_internal.capture_drawn ? &renderer_data_internal.capture : nullptr;
+    FrameCapture* capture = FrameCaptureWanted(&renderer_data_internal.capture) ? &renderer_data_internal.capture : nullptr;
+    renderer_data_internal.device->EndDrawing();
     renderer_data_internal.backend->EndFrame(capture);
     if (capture) {
-        renderer_data_internal.capture_drawn = true;
+        FrameCaptureDrawn(capture);
     }
 
     KRAFT_TIMING_STATS_ACCUM2(end_main_renderpass_timer, frame_stats.total_ms, frame_stats.end_main_renderpass_ms);
 }
 
-static void FreeCapture() {
-    FrameCapture* capture = &renderer_data_internal.capture;
-    if (capture->pixels) {
-        Free(capture->pixels, (u64)capture->width * capture->height * 4, MEMORY_TAG_RENDERER);
-    }
-
-    *capture = {};
-}
-
 void RendererFrontend::CaptureNextFrame() {
-    FreeCapture();
-    renderer_data_internal.capture_asked = true;
-    renderer_data_internal.capture_drawn = false;
+    FrameCaptureAsk(&renderer_data_internal.capture);
 }
 
-RendererCaptureStatus RendererFrontend::TakeCapture(u8** out_pixels, u32* out_width, u32* out_height) {
-    if (!renderer_data_internal.capture_asked) {
-        return RENDERER_CAPTURE_FAILED;
-    }
-
-    if (!renderer_data_internal.capture_drawn) {
-        return RENDERER_CAPTURE_WAITING;
-    }
-
-    renderer_data_internal.capture_asked = false;
-    if (!renderer_data_internal.capture.pixels) {
-        return RENDERER_CAPTURE_FAILED;
-    }
-
-    *out_pixels = renderer_data_internal.capture.pixels;
-    *out_width = renderer_data_internal.capture.width;
-    *out_height = renderer_data_internal.capture.height;
-    return RENDERER_CAPTURE_TAKEN;
+FrameCaptureStatus RendererFrontend::TakeCapture(u8** out_pixels, u32* out_width, u32* out_height) {
+    return FrameCaptureTake(&renderer_data_internal.capture, out_pixels, out_width, out_height);
 }
 
 //
@@ -522,11 +349,12 @@ void RendererFrontend::DestroyRenderPipeline(Shader* shader) {
 }
 
 void RendererFrontend::UseShader(const Shader* shader, u32 variant_index) {
-    renderer_data_internal.backend->UseShader(shader, variant_index);
+    renderer_data_internal.device->SetPipeline(shader->Pipelines[variant_index]);
 }
 
 void RendererFrontend::DrawGeometry(const GeometryDrawData& draw_data, Handle<Buffer> index_buffer) {
-    renderer_data_internal.backend->DrawGeometryData(draw_data, index_buffer);
+    renderer_data_internal.device->SetIndexBuffer({.GPUBuffer = index_buffer});
+    renderer_data_internal.device->DrawIndexed(draw_data.IndexCount, draw_data.IndexBufferOffset / sizeof(u32));
 }
 
 void RendererFrontend::ApplyGlobalShaderProperties(Shader* shader, Handle<Buffer> ubo_buffer, Handle<Buffer> materials_buffer) {
@@ -534,7 +362,27 @@ void RendererFrontend::ApplyGlobalShaderProperties(Shader* shader, Handle<Buffer
 }
 
 void RendererFrontend::ApplyLocalShaderProperties(Shader* active_shader, void* data) {
-    renderer_data_internal.backend->ApplyLocalShaderProperties(active_shader, data);
+    renderer_data_internal.device->SetConstants(data, sizeof(DrawConstants));
+}
+
+static bool UploadToBuffer(Handle<Buffer> buffer, u32 offset, const void* data, u32 size) {
+    if (!data || size == 0) {
+        return true;
+    }
+
+    BufferView staging = ResourceManager->CreateTempBuffer(size);
+    if (!staging.Ptr) {
+        return false;
+    }
+
+    MemCpy(staging.Ptr, data, size);
+    return ResourceManager->UploadBuffer({
+        .DstBuffer = buffer,
+        .SrcBuffer = staging.GPUBuffer,
+        .SrcSize = size,
+        .DstOffset = offset,
+        .SrcOffset = staging.Offset,
+    });
 }
 
 bool RendererFrontend::CreateGeometry(Geometry* geometry, u32 vertex_count, const void* vertices, u32 vertex_size, u32 index_count, const void* indices, const u32 index_size) {
@@ -548,112 +396,77 @@ bool RendererFrontend::CreateGeometry(Geometry* geometry, u32 vertex_count, cons
     geometry->DrawData.IndexBufferOffset = index_buffer_offset;
     geometry->DrawData.VertexByteOffset = vertex_buffer_offset;
 
-    return renderer_data_internal.backend->CreateGeometry({
-        .VertexBuffer = renderer_data_internal.vertex_buffer,
-        .VertexBufferOffset = vertex_buffer_offset,
-        .VertexCount = vertex_count,
-        .Vertices = vertices,
-        .VertexSize = vertex_size,
-        .IndexBuffer = renderer_data_internal.index_buffer,
-        .IndexBufferOffset = index_buffer_offset,
-        .IndexCount = index_count,
-        .Indices = indices,
-        .IndexSize = index_size,
-    });
+    return UploadToBuffer(renderer_data_internal.vertex_buffer, vertex_buffer_offset, vertices, vertex_size * vertex_count) &&
+           UploadToBuffer(renderer_data_internal.index_buffer, index_buffer_offset, indices, index_size * index_count);
 }
 
 bool RendererFrontend::UpdateGeometry(Geometry* geometry, u32 vertex_count, const void* vertices, u32 vertex_size, u32 index_count, const void* indices, const u32 index_size) {
-    // Re-upload to the same offsets
-    u32 vertex_buffer_offset = geometry->DrawData.VertexByteOffset;
-    u32 index_buffer_offset = geometry->DrawData.IndexBufferOffset;
-
     geometry->DrawData.IndexCount = index_count;
 
-    return renderer_data_internal.backend->UpdateGeometry({
-        .VertexBuffer = renderer_data_internal.vertex_buffer,
-        .VertexBufferOffset = vertex_buffer_offset,
-        .VertexCount = vertex_count,
-        .Vertices = vertices,
-        .VertexSize = vertex_size,
-        .IndexBuffer = renderer_data_internal.index_buffer,
-        .IndexBufferOffset = index_buffer_offset,
-        .IndexCount = index_count,
-        .Indices = indices,
-        .IndexSize = index_size,
-    });
+    // Re-upload to the same offsets
+    return UploadToBuffer(renderer_data_internal.vertex_buffer, geometry->DrawData.VertexByteOffset, vertices, vertex_size * vertex_count) &&
+           UploadToBuffer(renderer_data_internal.index_buffer, geometry->DrawData.IndexBufferOffset, indices, index_size * index_count);
 }
 
+#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+static Handle<RenderPass> CreateSurfaceRenderPass(const RenderSurface* surface) {
+    RenderPassDescription description = {
+        .debug_name = surface->debug_name.str,
+        .dimensions = {(f32)surface->width, (f32)surface->height, 0.0f, 0.0f},
+    };
+
+    RenderPassSubpass subpass = {.depth_target = (bool)surface->depth_pass};
+    if (surface->color_pass) {
+        subpass.color_target_slots = {0};
+        description.color_targets = {{.texture = surface->color_pass, .next_usage = TextureLayout::Sampled}};
+    }
+
+    if (surface->depth_pass) {
+        bool is_sampled = ResourceManager->GetTextureMetadata(surface->depth_pass)->usage & TEXTURE_USAGE_FLAGS_SAMPLED;
+        description.depth_target = {.texture = surface->depth_pass, .next_usage = is_sampled ? TextureLayout::Sampled : TextureLayout::DepthStencil};
+    }
+
+    description.layout.subpasses = {subpass};
+    return ResourceManager->CreateRenderPass(description);
+}
+#endif
+
 RenderSurface RendererFrontend::CreateRenderSurface(String8 name, u32 width, u32 height, bool has_color, bool has_depth, bool depth_sample) {
-    RenderSurface surface = {
+    const PhysicalDeviceFormatSpecs& formats = ResourceManager->GetPhysicalDeviceFormatSpecs();
+    RenderSurface                    surface = {
         .debug_name = name,
         .variant_name = name,
         .width = width,
         .height = height,
     };
 
-    RenderPassDescription description = {
-        .DebugName = name.str,
-        .Dimensions = {(f32)width, (f32)height, 0.f, 0.f},
-        .Layout =
-            {
-                .Subpasses =
-                    {
-                        {
-                            .DepthTarget = has_depth,
-                        },
-                    },
-            },
-    };
-
     if (has_color) {
         surface.color_pass = ResourceManager->CreateTexture({
-            .DebugName = "ColorPassTexture",
-            .Dimensions = {(f32)width, (f32)height, 1, 4},
-            .Format = Format::BGRA8_UNORM,
-            .Usage = TextureUsageFlags::TEXTURE_USAGE_FLAGS_COLOR_ATTACHMENT | TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
+            .debug_name = "ColorPassTexture",
+            .dimensions = {(f32)width, (f32)height, 1, 4},
+            .format = formats.swapchain_format,
+            .usage = TEXTURE_USAGE_FLAGS_COLOR_ATTACHMENT | TEXTURE_USAGE_FLAGS_SAMPLED,
         });
-
-        description.ColorTargets = {
-            {
-                .Texture = surface.color_pass,
-                .NextUsage = TextureLayout::Sampled,
-                .ClearColor = {0.10f, 0.10f, 0.10f, 1.0f},
-            },
-        };
-
-        description.Layout.Subpasses[0].ColorTargetSlots = {0};
     }
 
     if (has_depth) {
-        u64 usage_flags = TEXTURE_USAGE_FLAGS_DEPTH_STENCIL_ATTACHMENT;
-        if (depth_sample) {
-            usage_flags |= TEXTURE_USAGE_FLAGS_SAMPLED;
-        }
-
         surface.depth_pass = ResourceManager->CreateTexture({
-            .DebugName = "DepthPassTexture",
-            .Dimensions = {(f32)width, (f32)height, 1, 4},
-            .Format = ResourceManager->GetPhysicalDeviceFormatSpecs().DepthBufferFormat,
-            .Usage = usage_flags,
+            .debug_name = "DepthPassTexture",
+            .dimensions = {(f32)width, (f32)height, 1, 4},
+            .format = formats.depth_buffer_format,
+            .usage = (u64)TEXTURE_USAGE_FLAGS_DEPTH_STENCIL_ATTACHMENT | (depth_sample ? TEXTURE_USAGE_FLAGS_SAMPLED : 0),
         });
-
-        description.DepthTarget = {
-            .Texture = surface.depth_pass,
-            .NextUsage = depth_sample ? TextureLayout::Sampled : TextureLayout::DepthStencil,
-            .Depth = 1.0f,
-            .Stencil = 0,
-        };
     }
 
     surface.texture_sampler = ResourceManager->CreateTextureSampler({
-        .WrapModeU = TextureWrapMode::ClampToEdge,
-        .WrapModeV = TextureWrapMode::ClampToEdge,
-        .WrapModeW = TextureWrapMode::ClampToEdge,
-        .Compare = CompareOp::Never,
+        .wrap_mode_u = TextureWrapMode::ClampToEdge,
+        .wrap_mode_v = TextureWrapMode::ClampToEdge,
+        .wrap_mode_w = TextureWrapMode::ClampToEdge,
+        .compare = CompareOp::Never,
     });
 
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    surface.render_pass = ResourceManager->CreateRenderPass(description);
+    surface.render_pass = CreateSurfaceRenderPass(&surface);
 #endif
 
     surface.global_ubo = ResourceManager->CreateBuffer({
@@ -664,13 +477,6 @@ RenderSurface RendererFrontend::CreateRenderSurface(String8 name, u32 width, u32
         .MapMemory = true,
     });
 
-    for (int i = 0; i < 3; i++) {
-        surface.cmd_buffers[i] = ResourceManager->CreateCommandBuffer({
-            .DebugName = name.str,
-            .Primary = true,
-        });
-    }
-
     return surface;
 }
 
@@ -679,22 +485,32 @@ RenderSurface RendererFrontend::ResizeRenderSurface(RenderSurface& surface, u32 
         return surface;
     }
 
-    //Width *= 0.5f;
-    //Height *= 0.5f;
-
     KDEBUG("Viewport size set to = %d, %d", width, height);
+
+    surface.width = width;
+    surface.height = height;
+    for (Handle<Texture>* target : {&surface.color_pass, &surface.depth_pass}) {
+        // A shadow map has no color texture
+        if (!*target) {
+            continue;
+        }
+
+        Texture old = *ResourceManager->GetTextureMetadata(*target);
+        ResourceManager->DestroyTexture(*target);
+        *target = ResourceManager->CreateTexture({
+            .debug_name = old.debug_name,
+            .dimensions = {(f32)width, (f32)height, 1, (f32)old.channels},
+            .format = old.format,
+            .usage = old.usage,
+            .sample_count = old.sample_count,
+        });
+    }
 
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
     ResourceManager->DestroyRenderPass(surface.render_pass);
+    surface.render_pass = CreateSurfaceRenderPass(&surface);
 #endif
 
-    // Delete the old color pass and depth pass
-    ResourceManager->DestroyTexture(surface.color_pass);
-    if (surface.depth_pass) {
-        ResourceManager->DestroyTexture(surface.depth_pass);
-    }
-
-    surface = this->CreateRenderSurface(surface.debug_name, width, height, surface.depth_pass != Handle<Texture>::Invalid());
     return surface;
 }
 
@@ -752,7 +568,7 @@ Geometry* RendererFrontend::CreatePlaneGeometry(f32 uv_scale) {
 }
 
 void RenderSurface::Begin(ArenaAllocator* frame_arena, const GlobalShaderData& global_data) {
-    KASSERTM(renderer_data_internal.current_frame_index >= 0, "Did you forget to call Renderer.PrepareFrame()?");
+    KASSERTM(renderer_data_internal.frame_started, "Did you forget to call Renderer.PrepareFrame()?");
     RendererFrameStats&   frame_stats = CurrentFrameStats();
     RendererSurfaceStats& surface_stats = frame_stats.surfaces;
     surface_stats.begin_count++;
@@ -825,104 +641,30 @@ void RenderSurface::End() {
 
     if (!this->is_swapchain) {
         KRAFT_TIMING_STATS_BEGIN(begin_surface_timer);
-        renderer_data_internal.backend->BeginSurface(this);
+        // Not flipped like the main pass, so it comes out upside down; the shaders that sample shadow maps count on it
+        renderer_data_internal.device->BeginDrawing({
+            .color = this->color_pass,
+            .depth = this->depth_pass,
+            .clear_color = &g_clear_color,
+#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+            .render_pass = this->render_pass,
+#endif
+        });
         KRAFT_TIMING_STATS_ACCUM(begin_surface_timer, surface_stats.begin_surface_ms);
     }
 
+    GraphicsDevice*   device = renderer_data_internal.device;
     u16               last_pipeline_id = UINT16_MAX;
     Handle<BindGroup> last_bind_group;
+    Handle<Buffer>    last_index_buffer;
     Shader*           current_shader = nullptr;
+    bool              global_properties_applied = false;
 
-#if !KRAFT_DYNAMIC_GEOMETRY_USE_HOST_VISIBLE_BUFFER
-    RendererDynamicGeometryStats& dynamic_stats = frame_stats.dynamic_geometry;
-    auto                          dynamic_vertex_buffer_allocator = renderer_data_internal.dynamic_vertex_buffer_allocator[renderer_data_internal.current_frame_index];
-    auto                          dynamic_index_buffer_allocator = renderer_data_internal.dynamic_index_buffer_allocator[renderer_data_internal.current_frame_index];
-
-    // Upload the vertex buffer
-    {
-        KRAFT_TIMING_STATS_BEGIN(vertex_upload_total_timer);
-        auto current = dynamic_vertex_buffer_allocator.head;
-        while (current) {
-            dynamic_stats.vertex_upload.block_count++;
-            dynamic_stats.vertex_upload.bytes_uploaded += dynamic_vertex_buffer_allocator.capacity;
-            dynamic_stats.vertex_upload.bytes_used += current->used_bytes;
-            if (current->used_bytes > 0) {
-                dynamic_stats.vertex_upload.touched_block_count++;
-            }
-
-            {
-                KRAFT_TIMING_STATS_BEGIN(vertex_upload_timer);
-                ResourceManager->UploadBuffer({
-                    .DstBuffer = current->gpu_buffer,
-                    .SrcBuffer = current->staging_buffer,
-                    .SrcSize = dynamic_vertex_buffer_allocator.capacity,
-                    .DstOffset = 0,
-                    .SrcOffset = 0,
-                });
-                KRAFT_TIMING_STATS_ACCUM(vertex_upload_timer, dynamic_stats.vertex_upload.total_ms);
-            }
-            dynamic_stats.vertex_upload.call_count++;
-
-            current = current->next;
-        }
-        KRAFT_TIMING_STATS_ACCUM(vertex_upload_total_timer, dynamic_stats.upload_total_ms);
-    }
-
-    // Upload the index buffer
-    {
-        KRAFT_TIMING_STATS_BEGIN(index_upload_total_timer);
-        auto current = dynamic_index_buffer_allocator.head;
-        while (current) {
-            dynamic_stats.index_upload.block_count++;
-            dynamic_stats.index_upload.bytes_uploaded += dynamic_index_buffer_allocator.capacity;
-            dynamic_stats.index_upload.bytes_used += current->used_bytes;
-            if (current->used_bytes > 0) {
-                dynamic_stats.index_upload.touched_block_count++;
-            }
-
-            {
-                KRAFT_TIMING_STATS_BEGIN(index_upload_timer);
-                ResourceManager->UploadBuffer({
-                    .DstBuffer = current->gpu_buffer,
-                    .SrcBuffer = current->staging_buffer,
-                    .SrcSize = dynamic_index_buffer_allocator.capacity,
-                    .DstOffset = 0,
-                    .SrcOffset = 0,
-                });
-                KRAFT_TIMING_STATS_ACCUM(index_upload_timer, dynamic_stats.index_upload.total_ms);
-            }
-            dynamic_stats.index_upload.call_count++;
-
-            current = current->next;
-        }
-        KRAFT_TIMING_STATS_ACCUM(index_upload_total_timer, dynamic_stats.upload_total_ms);
-    }
-#endif
-
-    // Skip drawing if there is nothing to draw
-    if (this->draw_count == 0) {
-        goto render_surface_end;
-    }
-
-    {
+    if (this->draw_count > 0) {
         KRAFT_TIMING_STATS_BEGIN(sort_timer);
         radsort(this->draws, this->draw_count, draw_less_than);
         KRAFT_TIMING_STATS_ACCUM(sort_timer, surface_stats.sort_ms);
     }
-
-    // Bind the global shader properties using the first shader
-    {
-        KRAFT_TIMING_STATS_BEGIN(initial_shader_bind_timer);
-        current_shader = ShaderSystem::BindByID(this->draws[0].pipeline_id);
-        KRAFT_TIMING_STATS_ACCUM(initial_shader_bind_timer, surface_stats.initial_shader_bind_ms);
-    }
-    surface_stats.pipeline_bind_count++;
-    {
-        KRAFT_TIMING_STATS_BEGIN(global_properties_timer);
-        renderer_data_internal.backend->ApplyGlobalShaderProperties(current_shader, this->global_ubo, renderer_data_internal.materials_gpu_buffer);
-        KRAFT_TIMING_STATS_ACCUM(global_properties_timer, surface_stats.global_properties_ms);
-    }
-    surface_stats.global_properties_count++;
 
     for (u32 i = 0; i < this->draw_count; i++) {
         Draw& draw = this->draws[i];
@@ -934,15 +676,28 @@ void RenderSurface::End() {
                 KRAFT_TIMING_STATS_ACCUM(pipeline_switch_timer, surface_stats.pipeline_switch_ms);
             }
             surface_stats.pipeline_bind_count++;
-            // renderer_data_internal.backend->ApplyGlobalShaderProperties(current_shader, this->global_ubo, renderer_data_internal.materials_gpu_buffer);
             last_pipeline_id = draw.pipeline_id;
             last_bind_group = Handle<BindGroup>();
+        }
+
+        // The shader doesn't have the surface's variant
+        if (!current_shader) {
+            continue;
+        }
+
+        // Every shader has the same global sets, so they stay bound when the pipeline changes
+        if (!global_properties_applied) {
+            KRAFT_TIMING_STATS_BEGIN(global_properties_timer);
+            renderer_data_internal.backend->ApplyGlobalShaderProperties(current_shader, this->global_ubo, renderer_data_internal.materials_gpu_buffer);
+            KRAFT_TIMING_STATS_ACCUM(global_properties_timer, surface_stats.global_properties_ms);
+            surface_stats.global_properties_count++;
+            global_properties_applied = true;
         }
 
         if (draw.custom_bind_group && draw.custom_bind_group != last_bind_group) {
             {
                 KRAFT_TIMING_STATS_BEGIN(custom_bind_group_timer);
-                renderer_data_internal.backend->BindBindGroup(current_shader, draw.custom_bind_group);
+                device->SetBindGroup(draw.custom_bind_group);
                 KRAFT_TIMING_STATS_ACCUM(custom_bind_group_timer, surface_stats.custom_bind_group_ms);
             }
             surface_stats.custom_bind_group_bind_count++;
@@ -951,29 +706,28 @@ void RenderSurface::End() {
 
         {
             KRAFT_TIMING_STATS_BEGIN(local_properties_timer);
-            renderer_data_internal.backend->ApplyLocalShaderProperties(current_shader, draw.draw_constants);
+            device->SetConstants(draw.draw_constants, sizeof(DrawConstants));
             KRAFT_TIMING_STATS_ACCUM(local_properties_timer, surface_stats.local_properties_ms);
         }
         surface_stats.local_properties_count++;
 
         {
             KRAFT_TIMING_STATS_BEGIN(draw_geometry_timer);
-            renderer_data_internal.backend->DrawGeometryData(
-                {
-                    .IndexCount = draw.index_count,
-                    .IndexBufferOffset = draw.index_offset,
-                },
-                draw.index_buffer
-            );
+            // Static geometry shares one buffer, so it's rarely set again
+            if (draw.index_buffer != last_index_buffer) {
+                device->SetIndexBuffer({.GPUBuffer = draw.index_buffer});
+                last_index_buffer = draw.index_buffer;
+            }
+
+            device->DrawIndexed(draw.index_count, draw.index_offset / sizeof(u32));
             KRAFT_TIMING_STATS_ACCUM(draw_geometry_timer, surface_stats.draw_geometry_ms);
         }
         surface_stats.draw_call_count++;
     }
 
-render_surface_end:
     if (!this->is_swapchain) {
         KRAFT_TIMING_STATS_BEGIN(end_surface_timer);
-        renderer_data_internal.backend->EndSurface(this);
+        device->EndDrawing();
         KRAFT_TIMING_STATS_ACCUM(end_surface_timer, surface_stats.end_surface_ms);
     }
 
@@ -987,20 +741,12 @@ render_surface_end:
     KRAFT_TIMING_STATS_ACCUM2(surface_end_timer, frame_stats.total_ms, surface_stats.end_total_ms);
 }
 
-// Undoes CreateRendererFrontend when the backend can't start, so it can be called again
-static void DiscardRendererFrontend() {
-    DestroyVulkanResourceManager(ResourceManager);
-    ResourceManager = nullptr;
-
-    DestroyArena(renderer_data_internal.arena);
-    renderer_data_internal = {};
-
-    g_Renderer = nullptr;
-    g_Device = nullptr;
-}
-
 RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
     KASSERT(g_Renderer == nullptr);
+    if (opts->backend != RendererBackendType::RENDERER_BACKEND_TYPE_VULKAN) {
+        KERROR("[CreateRendererFrontend]: The 3D renderer draws only with Vulkan (RENDERER_BACKEND_TYPE_VULKAN)");
+        return nullptr;
+    }
 
     renderer_data_internal.arena = CreateArena({
         .ChunkSize = KRAFT_SIZE_MB(1),
@@ -1013,61 +759,39 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
 
     g_Renderer->Settings = ArenaPush(renderer_data_internal.arena, RendererOptions);
     MemCpy(g_Renderer->Settings, opts, sizeof(RendererOptions));
-    KASSERTM(g_Renderer->Settings->backend != RendererBackendType::RENDERER_BACKEND_TYPE_NONE, "No renderer backend specified");
 
-    ResourceManager = CreateVulkanResourceManager(renderer_data_internal.arena);
-
-    if (g_Renderer->Settings->backend == RendererBackendType::RENDERER_BACKEND_TYPE_VULKAN) {
-        renderer_data_internal.backend->Init = VulkanRendererBackend::Init;
-        renderer_data_internal.backend->Shutdown = VulkanRendererBackend::Shutdown;
-        renderer_data_internal.backend->PrepareFrame = VulkanRendererBackend::PrepareFrame;
-        renderer_data_internal.backend->BeginFrame = VulkanRendererBackend::BeginFrame;
-        renderer_data_internal.backend->EndFrame = VulkanRendererBackend::EndFrame;
-        renderer_data_internal.backend->OnResize = VulkanRendererBackend::OnResize;
-        renderer_data_internal.backend->CreateRenderPipeline = VulkanRendererBackend::CreateRenderPipeline;
-        renderer_data_internal.backend->DestroyRenderPipeline = VulkanRendererBackend::DestroyRenderPipeline;
-        renderer_data_internal.backend->UseShader = VulkanRendererBackend::UseShader;
-        renderer_data_internal.backend->ApplyGlobalShaderProperties = VulkanRendererBackend::ApplyGlobalShaderProperties;
-        renderer_data_internal.backend->ApplyLocalShaderProperties = VulkanRendererBackend::ApplyLocalShaderProperties;
-        renderer_data_internal.backend->UpdateTextures = VulkanRendererBackend::UpdateTextures;
-        renderer_data_internal.backend->CreateGeometry = VulkanRendererBackend::CreateGeometry;
-        renderer_data_internal.backend->UpdateGeometry = VulkanRendererBackend::UpdateGeometry;
-        renderer_data_internal.backend->DrawGeometryData = VulkanRendererBackend::DrawGeometryData;
-
-        // Render Passes
-        renderer_data_internal.backend->BeginSurface = VulkanRendererBackend::BeginSurface;
-        renderer_data_internal.backend->EndSurface = VulkanRendererBackend::EndSurface;
-
-        // Commands
-        renderer_data_internal.backend->CmdSetCustomBuffer = VulkanRendererBackend::CmdSetCustomBuffer;
-        renderer_data_internal.backend->BindBindGroup = VulkanRendererBackend::BindBindGroup;
-    } else if (g_Renderer->Settings->backend == RendererBackendType::RENDERER_BACKEND_TYPE_OPENGL) {
-        DiscardRendererFrontend();
-        return nullptr;
-    }
+    renderer_data_internal.device = &g_vulkan_graphics_device;
+    renderer_data_internal.backend->Init = VulkanRendererBackend::Init;
+    renderer_data_internal.backend->Shutdown = VulkanRendererBackend::Shutdown;
+    renderer_data_internal.backend->BeginFrame = VulkanRendererBackend::BeginFrame;
+    renderer_data_internal.backend->EndFrame = VulkanRendererBackend::EndFrame;
+    renderer_data_internal.backend->CreateRenderPipeline = VulkanRendererBackend::CreateRenderPipeline;
+    renderer_data_internal.backend->DestroyRenderPipeline = VulkanRendererBackend::DestroyRenderPipeline;
+    renderer_data_internal.backend->ApplyGlobalShaderProperties = VulkanRendererBackend::ApplyGlobalShaderProperties;
+    renderer_data_internal.backend->UpdateTextures = VulkanRendererBackend::UpdateTextures;
+    renderer_data_internal.backend->CmdSetCustomBuffer = VulkanRendererBackend::CmdSetCustomBuffer;
 
     if (!renderer_data_internal.backend->Init(renderer_data_internal.arena, g_Renderer->Settings)) {
-        KERROR("[RendererFrontend::Init]: Failed to initialize renderer backend!");
-        DiscardRendererFrontend();
+        KERROR("[CreateRendererFrontend]: The backend couldn't start");
+
+        // So it can be called again
+        DestroyArena(renderer_data_internal.arena);
+        renderer_data_internal = {};
+        g_Renderer = nullptr;
+        g_Device = nullptr;
         return nullptr;
     }
 
-    // Post-init
-    if (g_Renderer->Settings->backend == RendererBackendType::RENDERER_BACKEND_TYPE_VULKAN) {
-        VulkanRendererBackend::SetDeviceData(g_Device);
-    }
-
+    VulkanRendererBackend::SetDeviceData(g_Device);
     g_Renderer->Init();
 
     return g_Renderer;
 }
 
 void DestroyRendererFrontend(RendererFrontend* instance) {
-    FreeCapture();
+    FrameCaptureFree(&renderer_data_internal.capture);
     renderer_data_internal.backend->Shutdown();
     MemZero(renderer_data_internal.backend, sizeof(RendererBackend));
-
-    DestroyVulkanResourceManager(ResourceManager);
     DestroyArena(renderer_data_internal.arena);
 }
 

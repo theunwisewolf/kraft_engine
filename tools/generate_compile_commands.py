@@ -1,35 +1,45 @@
 """
-Generates compile_commands.json for the Kraft unity build.
+Generates compile_commands.json, which tells the editor how to parse each file.
 
-Walks the #include chain starting from kraft/src/kraft.cpp to find all
-individual .cpp files, then generates a compile_commands.json entry for
-each one with the correct include paths and defines.
+kraft is a unity build: kraft.cpp includes every other .cpp, so a file can use
+anything included before it. An editor opens files one at a time, and would show
+errors for all of that. So each file's entry force-includes (/FI) everything that
+comes before it in the build.
+
+Run it again after adding, moving or renaming a .cpp file, or changing the
+defines or include folders in Build.bat.
 
 Usage:
-    python tools/generate_compile_commands.py [--gui] [--debug]
+    python tools/generate_compile_commands.py [--console] [--release] [-o path]
 
-    --gui       Include GUI-only files and defines (default: GUI mode)
-    --console   Console app mode (no renderer/window/world files)
-    --debug     Add DEBUG define
+    --console   Console app: no renderer, window or world files
+    --release   Without the debug defines
 """
 
-import os
-import sys
-import json
-import re
 import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
 
-SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-ROOT_DIR = os.path.dirname(SCRIPT_DIR)
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KRAFT_SRC = os.path.join(ROOT_DIR, "kraft", "src")
 KRAFT_VENDOR = os.path.join(ROOT_DIR, "kraft", "vendor")
+
+# kraft.cpp leaves these out; an app that needs them includes them itself, after the platform layer
+OPTIONAL_MODULES = ["net/kraft_net_includes.cpp", "media/kraft_media_includes.cpp"]
+
+APPS = ["sample_app", "text_drawing", "tools/shader_compiler"]
+
+PLATFORM = {"win32": "windows", "darwin": "macos"}.get(sys.platform, "linux")
 
 
 def find_vulkan_sdk():
     vk = os.environ.get("VULKAN_SDK") or os.environ.get("VK_SDK_PATH")
     if vk:
         return vk
-    # Fallback: check common install location
     base = "C:/VulkanSDK"
     if os.path.isdir(base):
         versions = sorted(os.listdir(base), reverse=True)
@@ -38,186 +48,171 @@ def find_vulkan_sdk():
     return None
 
 
-def collect_cpp_files(includes_cpp_path, is_gui, is_windows):
-    """Parse an _includes.cpp file and return list of absolute .cpp paths."""
-    results = []
-    base_dir = os.path.dirname(includes_cpp_path)
-
-    if not os.path.isfile(includes_cpp_path):
-        return results
-
-    with open(includes_cpp_path, "r") as f:
-        lines = f.readlines()
-
-    # Track preprocessor conditionals (very basic)
-    skip_depth = 0
-    for line in lines:
-        stripped = line.strip()
-
-        # Handle basic #if / #endif for KRAFT_GUI_APP and KRAFT_PLATFORM_*
-        if stripped.startswith("#if"):
-            cond = stripped
-            if "KRAFT_GUI_APP" in cond and not is_gui:
-                skip_depth += 1
-                continue
-            if "KRAFT_PLATFORM_WINDOWS" in cond and not is_windows:
-                skip_depth += 1
-                continue
-            if "KRAFT_PLATFORM_LINUX" in cond and is_windows:
-                skip_depth += 1
-                continue
-            if "KRAFT_PLATFORM_MACOS" in cond and is_windows:
-                skip_depth += 1
-                continue
-        elif stripped.startswith("#elif"):
-            if skip_depth > 0:
-                # Check if this elif branch should be active
-                if "KRAFT_PLATFORM_WINDOWS" in stripped and is_windows:
-                    skip_depth -= 1
-                elif "KRAFT_PLATFORM_LINUX" in stripped and not is_windows:
-                    skip_depth -= 1
-            continue
-        elif stripped == "#endif":
-            if skip_depth > 0:
-                skip_depth -= 1
-            continue
-        elif stripped.startswith("#else"):
-            if skip_depth > 0:
-                skip_depth -= 1  # The else branch is active
-            else:
-                skip_depth += 1  # The else branch is inactive
-            continue
-
-        if skip_depth > 0:
-            continue
-
-        # Match #include "something.cpp"
-        m = re.match(r'#include\s+"([^"]+\.cpp)"', stripped)
-        if m:
-            included = m.group(1)
-            full_path = os.path.normpath(os.path.join(base_dir, included))
-
-            # If it's another _includes.cpp, recurse
-            if included.endswith("_includes.cpp"):
-                results.extend(collect_cpp_files(full_path, is_gui, is_windows))
-            else:
-                results.append(full_path)
-
-    return results
+def find_compiler():
+    """The full path, since the editor asks the compiler for its system headers and clang-cl usually isn't on PATH."""
+    found = shutil.which("clang-cl")
+    if found:
+        return found
+    vswhere = os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe")
+    if os.path.isfile(vswhere):
+        args = [vswhere, "-latest", "-prerelease", "-products", "*", "-property", "installationPath"]
+        for install in subprocess.run(args, capture_output=True, text=True).stdout.splitlines():
+            path = os.path.join(install, "VC", "Tools", "Llvm", "x64", "bin", "clang-cl.exe")
+            if os.path.isfile(path):
+                return path
+    return "clang-cl.exe"
 
 
-def collect_all_unity_files(is_gui, is_windows):
-    """Walk kraft.cpp's include chain to find all individual .cpp files."""
-    kraft_cpp = os.path.join(KRAFT_SRC, "kraft.cpp")
-    results = [kraft_cpp]
-
-    with open(kraft_cpp, "r") as f:
-        lines = f.readlines()
-
-    skip_depth = 0
-    for line in lines:
-        stripped = line.strip()
-
-        if stripped.startswith("#if"):
-            if "KRAFT_GUI_APP" in stripped and not is_gui:
-                skip_depth += 1
-                continue
-        elif stripped == "#endif":
-            if skip_depth > 0:
-                skip_depth -= 1
-            continue
-        elif stripped.startswith("#else"):
-            if skip_depth > 0:
-                skip_depth -= 1
-            else:
-                skip_depth += 1
-            continue
-
-        if skip_depth > 0:
-            continue
-
-        m = re.match(r'#include\s+<([^>]+_includes\.cpp)>', stripped)
-        if m:
-            rel_path = m.group(1)
-            includes_path = os.path.normpath(os.path.join(KRAFT_SRC, rel_path))
-            results.extend(collect_cpp_files(includes_path, is_gui, is_windows))
-
-    return results
+def condition_is_true(condition, defines):
+    """Evaluates the #if conditions used around includes: defined(X), X, !, && and ||."""
+    expression = re.sub(r"defined\s*\(\s*(\w+)\s*\)|(\w+)", lambda m: str((m[1] or m[2]) in defines), condition)
+    expression = expression.replace("&&", " and ").replace("||", " or ").replace("!", " not ")
+    return bool(eval(expression))
 
 
-def build_compile_commands(is_gui, is_debug, is_windows):
+def find_include(name, including_file, include_dirs):
+    candidates = [os.path.normpath(os.path.join(folder, name)) for folder in (os.path.dirname(including_file), *include_dirs)]
+    return next((path for path in candidates if os.path.isfile(path)), None)
+
+
+def add_source(path, include_dirs, order):
+    """Adds a .cpp file to `order`, after the .cpp files it includes itself, as the Direct3D 11 ones do."""
+    with open(path, encoding="utf-8") as f:
+        for name in re.findall(r'^\s*#\s*include\s*[<"]([^>"]+\.cpp)[>"]', f.read(), re.MULTILINE):
+            included = find_include(name, path, include_dirs)
+            if included and included not in order:
+                add_source(included, include_dirs, order)
+    order.append(path)
+
+
+def has_embed(path):
+    with open(path, encoding="utf-8") as f:
+        return re.search(r"^\s*#\s*embed\b", f.read(), re.MULTILINE) is not None
+
+
+def unity_order(path, defines, include_dirs, order=None):
+    """Lists the files `path` includes, in order, going into the *_includes.cpp files on the way."""
+    order = [] if order is None else order
+    # One entry per open #if: whether its current branch is active, and whether any branch has been
+    branches = []
+
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = re.sub(r"//.*", "", line).strip()
+            if m := re.match(r"#\s*(if|ifdef|ifndef|elif)\b\s*(.*)", line):
+                kind, condition = m.groups()
+                condition = {"ifdef": f"defined({condition})", "ifndef": f"!defined({condition})"}.get(kind, condition)
+                active = condition_is_true(condition, defines)
+                if kind == "elif":
+                    active = active and not branches[-1][1]
+                    branches[-1] = (active, branches[-1][1] or active)
+                else:
+                    branches.append((active, active))
+            elif re.match(r"#\s*else\b", line):
+                branches[-1] = (not branches[-1][1], True)
+            elif re.match(r"#\s*endif\b", line):
+                branches.pop()
+            elif all(active for active, _ in branches) and (m := re.match(r'#\s*include\s*[<"]([^>"]+)[>"]', line)):
+                included = find_include(m[1], path, include_dirs)
+                if included is None or included in order:
+                    continue
+                if not included.endswith(".cpp"):
+                    order.append(included)
+                elif included.startswith(KRAFT_VENDOR):
+                    continue
+                elif included.endswith("_includes.cpp"):
+                    unity_order(included, defines, include_dirs, order)
+                else:
+                    add_source(included, include_dirs, order)
+
+    return order
+
+
+def unreached_files(reached):
+    """The .cpp files under kraft/src that no include leads to, apart from those for other platforms."""
+    other_platforms = {"windows", "linux", "macos", "d3d11", "metal"} - {PLATFORM}
+    if PLATFORM == "windows":
+        other_platforms.discard("d3d11")
+    for folder, subfolders, files in os.walk(KRAFT_SRC):
+        subfolders[:] = [s for s in subfolders if s not in other_platforms]
+        for name in files:
+            path = os.path.join(folder, name)
+            if name.endswith(".cpp") and not name.endswith("_includes.cpp") and path not in reached:
+                yield path
+
+
+def build_compile_commands(is_gui, is_debug):
+    # Keep these the same as Build.bat's
+    defines = ["KRAFT_STATIC", "_ENABLE_EXTENDED_ALIGNED_STORAGE"]
+    if is_gui:
+        defines += ["KRAFT_GUI_APP", "KRAFT_RENDER2D", "VK_NO_PROTOTYPES", "IMGUI_IMPL_VULKAN_USE_VOLK", "IMGUI_DEFINE_MATH_OPERATORS", "GLFW_INCLUDE_NONE"]
+    else:
+        defines += ["KRAFT_CONSOLE_APP"]
+    if PLATFORM == "windows":
+        defines += ["_CRT_SECURE_NO_WARNINGS"]
+    defines += ["_DEBUG"] if is_debug else ["NDEBUG"]
+
+    include_dirs = [KRAFT_SRC, os.path.join(ROOT_DIR, "res"), KRAFT_VENDOR]
+    include_dirs += [os.path.join(KRAFT_VENDOR, *folder.split("/")) for folder in ("ufbx/include", "imgui", "glad/include", "glfw/include", "entt/include")]
     vulkan_sdk = find_vulkan_sdk()
-
-    # Include paths (relative to kraft/)
-    include_dirs = [
-        KRAFT_SRC,
-        os.path.join(ROOT_DIR, "res"),
-        KRAFT_VENDOR,
-        os.path.join(KRAFT_VENDOR, "ufbx", "include"),
-    ]
-
     if vulkan_sdk:
         include_dirs.append(os.path.join(vulkan_sdk, "Include"))
 
+    # render2d's compiled shaders, which Build.bat puts here
+    embed_dir = os.path.join(ROOT_DIR, "bin", "Debug" if is_debug else "Release", "render2d")
+
+    flags = [f'"{find_compiler()}"', "--target=x86_64-pc-windows-msvc", "/EHsc"]
+    flags += [f"/D{d}" for d in defines]
+    flags += [f'/I"{d}"' for d in include_dirs]
+    flags += [f'"/clang:--embed-dir={embed_dir}"']
+
+    def entry(path, before=(), extra_flags=()):
+        # VS Code's C++ extension only knows #embed in C++26
+        standard = "/clang:-std=c++26" if has_embed(path) else "/std:c++20"
+        forced = [f'/FI"{b}"' for b in before]
+        return {"directory": ROOT_DIR, "command": " ".join([*flags, standard, *extra_flags, *forced, "/c", f'"{path}"']), "file": path}
+
+    known = {*defines, f"KRAFT_PLATFORM_{PLATFORM.upper()}"}
+    kraft_cpp = os.path.join(KRAFT_SRC, "kraft.cpp")
+    order = unity_order(kraft_cpp, known, include_dirs)
+    entries = [entry(kraft_cpp)]
+    entries += [entry(path, order[:i]) for i, path in enumerate(order) if path.endswith(".cpp")]
+
+    base_dirs = tuple(os.path.join(KRAFT_SRC, folder) + os.sep for folder in ("core", "containers", "platform"))
+    # kraft_platform_includes.h includes Windows.h, which brings in the old winsock without this, and that clashes with winsock2
+    module_flags = ["/DWIN32_LEAN_AND_MEAN"] if PLATFORM == "windows" else []
+    for module in OPTIONAL_MODULES:
+        before = [path for path in order if path.startswith(base_dirs)]
+        for path in unity_order(os.path.join(KRAFT_SRC, *module.split("/")), known, include_dirs):
+            if path.endswith(".cpp"):
+                entries.append(entry(path, before, module_flags))
+            # Apps compile the shaders these embed, so the files after them would fail on the missing shaders
+            if not has_embed(path):
+                before.append(path)
+
+    for path in unreached_files({e["file"] for e in entries}):
+        print(f"Not part of any build, left out: {os.path.relpath(path, ROOT_DIR)}")
+
     if is_gui:
-        include_dirs.extend([
-            os.path.join(KRAFT_VENDOR, "imgui"),
-            os.path.join(KRAFT_VENDOR, "glad", "include"),
-            os.path.join(KRAFT_VENDOR, "glfw", "include"),
-            os.path.join(KRAFT_VENDOR, "entt", "include"),
-        ])
-
-    # Defines
-    defines = ["_ENABLE_EXTENDED_ALIGNED_STORAGE", "KRAFT_STATIC"]
-    if is_gui:
-        defines.extend(["KRAFT_GUI_APP", "VK_NO_PROTOTYPES", "IMGUI_IMPL_VULKAN_USE_VOLK", "GLFW_INCLUDE_NONE"])
-    else:
-        defines.append("KRAFT_CONSOLE_APP")
-    if is_windows:
-        defines.append("_CRT_SECURE_NO_WARNINGS")
-        defines.append("KRAFT_PLATFORM_WINDOWS")
-    if is_debug:
-        defines.extend(["DEBUG", "KRAFT_DEBUG"])
-
-    cpp_files = collect_all_unity_files(is_gui, is_windows)
-
-    # Build the compile command string
-    include_flags = " ".join(f'-I"{d}"' for d in include_dirs if os.path.isdir(d))
-    define_flags = " ".join(f"-D{d}" for d in defines)
-
-    entries = []
-    for cpp_file in cpp_files:
-        cpp_file = os.path.normpath(cpp_file)
-        command = f"clang-cl.exe /std:c++20 /EHsc {define_flags} {include_flags} /c \"{cpp_file}\""
-        entries.append({
-            "directory": ROOT_DIR,
-            "command": command,
-            "file": cpp_file,
-        })
+        for app in APPS:
+            app_dir = os.path.join(ROOT_DIR, *app.split("/"))
+            entries.append(entry(os.path.join(app_dir, "src", "main.cpp"), extra_flags=[f'/I"{os.path.join(app_dir, "src")}"', f'/I"{app_dir}"']))
 
     return entries
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate compile_commands.json for Kraft unity build")
-    parser.add_argument("--gui", action="store_true", default=True, help="GUI app mode (default)")
-    parser.add_argument("--console", action="store_true", help="Console app mode")
-    parser.add_argument("--debug", action="store_true", default=True, help="Debug build (default)")
-    parser.add_argument("--release", action="store_true", help="Release build")
-    parser.add_argument("-o", "--output", default=None, help="Output path (default: <root>/compile_commands.json)")
+    parser = argparse.ArgumentParser(description="Generate compile_commands.json for kraft's unity build")
+    parser.add_argument("--console", action="store_true", help="Console app: no renderer, window or world files")
+    parser.add_argument("--release", action="store_true", help="Without the debug defines")
+    parser.add_argument("-o", "--output", default=os.path.join(ROOT_DIR, "compile_commands.json"), help="Output path (default: <root>/compile_commands.json)")
     args = parser.parse_args()
 
-    is_gui = not args.console
-    is_debug = not args.release
-    is_windows = sys.platform == "win32"
-
-    entries = build_compile_commands(is_gui, is_debug, is_windows)
-
-    output_path = args.output or os.path.join(ROOT_DIR, "compile_commands.json")
-    with open(output_path, "w") as f:
+    entries = build_compile_commands(not args.console, not args.release)
+    with open(args.output, "w") as f:
         json.dump(entries, f, indent=2)
 
-    print(f"Generated {output_path} with {len(entries)} entries")
+    print(f"Generated {args.output} with {len(entries)} entries")
 
 
 if __name__ == "__main__":

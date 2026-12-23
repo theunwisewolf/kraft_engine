@@ -22,6 +22,7 @@ AllowShortLoopsOnASingleLine: false
 AllowShortEnumsOnASingleLine: true
 AllowShortCaseExpressionOnASingleLine: true
 AllowShortCaseLabelsOnASingleLine: true
+IndentCaseLabels: true
 AlignConsecutiveShortCaseStatements:
   Enabled: true
   AcrossEmptyLines: true

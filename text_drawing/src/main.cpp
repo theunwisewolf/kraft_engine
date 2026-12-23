@@ -13,6 +13,10 @@
 #include <resources/kraft_resource_types.h>
 #include <renderer/kraft_slug_text_renderer.h>
 
+#if defined(KRAFT_RENDER2D)
+#include <render2d/kraft_render2d.h>
+#endif
+
 #include <time.h>
 
 #define STB_IMAGE_WRITE_IMPLEMENTATION
@@ -406,7 +410,6 @@ static void DrawRendererFrameStatsTree(const char* label, const r::RendererFrame
             DrawTimingStatLine("Material Staging MemCpy", stats.prepare_frame.material_stage_memcpy_ms);
             DrawTimingStatLine("Material Upload", stats.prepare_frame.material_upload_ms);
             DrawTimingStatLine("Texture Updates", stats.prepare_frame.texture_update_ms);
-            DrawTimingStatLine("Allocator Reset", stats.prepare_frame.allocator_reset_ms);
             ImGui::Text("Materials Uploaded: %s", stats.prepare_frame.materials_uploaded ? "true" : "false");
             ImGui::Text("Dirty Textures: %u", stats.prepare_frame.dirty_texture_count);
             ImGui::TreePop();
@@ -432,7 +435,6 @@ static void DrawRendererFrameStatsTree(const char* label, const r::RendererFrame
             DrawTimingStatLine("Global UBO Copy", stats.surfaces.global_ubo_copy_ms);
             DrawTimingStatLine("SetActiveVariant", stats.surfaces.set_active_variant_ms);
             DrawTimingStatLine("Sort", stats.surfaces.sort_ms);
-            DrawTimingStatLine("Initial Shader Bind", stats.surfaces.initial_shader_bind_ms);
             DrawTimingStatLine("Apply Global Properties", stats.surfaces.global_properties_ms);
             DrawTimingStatLine("Pipeline Switches", stats.surfaces.pipeline_switch_ms);
             DrawTimingStatLine("Bind Custom BindGroup", stats.surfaces.custom_bind_group_ms);
@@ -471,6 +473,108 @@ static void DrawRendererFrameStatsTree(const char* label, const r::RendererFrame
     }
 }
 
+#if defined(KRAFT_RENDER2D)
+// --overlay: draws a frame time graph on top of the scene with render2d
+static bool g_overlay = false;
+static f32  g_overlay_frame_ms[120];
+static u32  g_overlay_next = 0;
+
+// One bar per frame for the last 120 frames, with a dashed line at 16.7 ms (60 fps)
+static void DrawFrameTimeOverlay(f32 frame_ms, f32 window_height) {
+    g_overlay_frame_ms[g_overlay_next] = frame_ms;
+    g_overlay_next = (g_overlay_next + 1) % KRAFT_C_ARRAY_SIZE(g_overlay_frame_ms);
+
+    // 3 pixels per millisecond
+    const f32 graph_height = 100.0f;
+    const f32 pixels_per_ms = 3.0f;
+    Rect      panel = RectXYWH(24.0f, window_height - 24.0f - graph_height - 24.0f, 120.0f * 4.0f + 24.0f, graph_height + 24.0f);
+    Vec4f     radius = Vec4f(10.0f, 10.0f, 10.0f, 10.0f);
+    r2d::RendererPushShadow(panel, Vec4f(0.0f, 0.0f, 0.0f, 0.5f), radius, 16.0f);
+    r2d::RendererPushRectRounded(panel, Vec4f(0.08f, 0.09f, 0.11f, 0.85f), Vec4f(0.3f, 0.33f, 0.38f, 1.0f), radius, Vec4f(1.0f, 1.0f, 1.0f, 1.0f), 1.0f);
+
+    f32 base = panel.max.y - 12.0f;
+    for (u32 i = 0; i < KRAFT_C_ARRAY_SIZE(g_overlay_frame_ms); i++) {
+        f32   ms = g_overlay_frame_ms[(g_overlay_next + i) % KRAFT_C_ARRAY_SIZE(g_overlay_frame_ms)];
+        f32   height = math::Min(ms * pixels_per_ms, graph_height);
+        Vec4f color = ms < 16.7f ? Vec4f(0.3f, 0.8f, 0.45f, 1.0f) : (ms < 33.3f ? Vec4f(0.95f, 0.75f, 0.25f, 1.0f) : Vec4f(0.95f, 0.35f, 0.3f, 1.0f));
+        r2d::RendererPushRect(RectXYWH(panel.min.x + 12.0f + i * 4.0f, base - height, 3.0f, height), color);
+    }
+
+    f32 line_y = base - 16.7f * pixels_per_ms;
+    r2d::RendererPushRectDashed(
+        RectXYWH(panel.min.x + 8.0f, line_y, panel.max.x - panel.min.x - 16.0f, 1.0f),
+        Vec4f(0.0f, 0.0f, 0.0f, 0.0f),
+        Vec4f(0.8f, 0.82f, 0.86f, 0.6f),
+        Vec4f(0.0f, 0.0f, 0.0f, 0.0f),
+        Vec4f(0.0f, 1.0f, 0.0f, 0.0f),
+        0.0f,
+        6.0f,
+        4.0f
+    );
+}
+#endif
+
+struct FrameBench
+{
+    u32  count;
+    u32  seen;
+    u32  recorded;
+    // The app quits once this is set
+    bool done;
+    f64  times_ms[20000];
+};
+
+static FrameBench g_frame_bench;
+
+static int CompareFrameTimes(const void* a, const void* b) {
+    f64 x = *(const f64*)a;
+    f64 y = *(const f64*)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+// Logs a BENCH line and returns true once `count` frames are recorded
+static bool FrameBenchAdd(FrameBench* bench, f64 frame_ms, const char* app_name, Window* window) {
+    if (bench->count == 0 || bench->recorded >= bench->count) {
+        return false;
+    }
+
+    bench->seen++;
+    if (bench->seen <= 300) {
+        return false;
+    }
+
+    if (bench->count > 20000) {
+        bench->count = 20000;
+    }
+
+    bench->times_ms[bench->recorded++] = frame_ms;
+    if (bench->recorded < bench->count) {
+        return false;
+    }
+
+    f64 sum = 0.0;
+    for (u32 i = 0; i < bench->recorded; i++) {
+        sum += bench->times_ms[i];
+    }
+
+    qsort(bench->times_ms, bench->recorded, sizeof(f64), CompareFrameTimes);
+    u32 last = bench->recorded - 1;
+    KINFO(
+        "BENCH app=%s size=%dx%d frames=%u fps=%.1f mean=%.3f median=%.3f p95=%.3f p99=%.3f",
+        app_name,
+        window->FramebufferWidth,
+        window->FramebufferHeight,
+        bench->recorded,
+        1000.0 * bench->recorded / sum,
+        sum / bench->recorded,
+        bench->times_ms[last / 2],
+        bench->times_ms[(u32)(last * 0.95)],
+        bench->times_ms[(u32)(last * 0.99)]
+    );
+    bench->done = true;
+    return true;
+}
+
 int main(int argc, char** argv) {
     ThreadContext* thread_context = CreateThreadContext();
     SetCurrentThreadContext(thread_context);
@@ -493,6 +597,14 @@ int main(int argc, char** argv) {
     };
     CreateEngine(&config);
 
+    // --bench <frames>: logs the frame times as a BENCH line, then quits; the first 300 frames are skipped while everything loads
+    const String8Array bench_args = Engine::GetCommandLineArgs();
+    for (u64 i = 1; i + 1 < bench_args.count; i++) {
+        if (StringEqual(bench_args.ptr[i], S("--bench"))) {
+            StringParseU32(bench_args.ptr[i + 1], &g_frame_bench.count);
+        }
+    }
+
     // --screenshot <path> saves one frame as a PNG at path, then quits
     String8            screenshot_path = {};
     const String8Array args = Engine::GetCommandLineArgs();
@@ -506,7 +618,7 @@ int main(int argc, char** argv) {
     EventSystem::Listen(EVENT_TYPE_KEY_UP, game_state, OnKeyPress);
 
     // auto Window = CreateWindow("SampleApp", 1280, 768);
-    auto window = CreateWindow({.Title = "TextDrawing", .Width = 1280, .Height = 768, .StartMaximized = true});
+    auto window = CreateWindow({.Title = "TextDrawing", .Width = 1280, .Height = 768, .StartMaximized = true, .Focused = g_frame_bench.count == 0});
     auto renderer = CreateRenderer({
         .backend = RENDERER_BACKEND_TYPE_VULKAN,
         .material_buffer_size = 32,
@@ -521,6 +633,20 @@ int main(int argc, char** argv) {
     // Window->Maximize();
 
     app_state.imgui_renderer.Init(game_state->arena);
+
+#if defined(KRAFT_RENDER2D)
+    for (u64 i = 1; i < args.count; i++) {
+        g_overlay = g_overlay || StringEqual(args.ptr[i], S("--overlay"));
+    }
+
+    if (g_overlay) {
+        r2d::RendererConfig overlay_config = {.overlay = true};
+        if (!r2d::RendererInit(window, &overlay_config)) {
+            KERROR("render2d couldn't start over the scene, so there's no frame time graph");
+            g_overlay = false;
+        }
+    }
+#endif
 
     // Load the font
     const int size = 32;
@@ -804,6 +930,7 @@ int main(int argc, char** argv) {
         f64 frame_start_time = Platform::GetAbsoluteTime();
         f64 delta_time = frame_start_time - app_state.last_time;
         Time::delta_time = delta_time;
+        FrameBenchAdd(&g_frame_bench, delta_time * 1000.0, "text_drawing", window);
         app_state.time_since_last_frame += delta_time;
         app_state.last_time = frame_start_time;
         app_frame_stats.delta_time_ms = delta_time * 1000.0;
@@ -811,6 +938,10 @@ int main(int argc, char** argv) {
         // Poll events
         KRAFT_TIMING_STATS_BEGIN(engine_tick_timer);
         Engine::Tick();
+        // The tick sets Engine::running, so this has to come after it
+        if (g_frame_bench.done) {
+            Engine::running = false;
+        }
         KRAFT_TIMING_STATS_ACCUM(engine_tick_timer, app_frame_stats.engine_tick_ms);
         const EngineTickStats& engine_tick_stats = Engine::GetStats().current_tick;
         app_frame_stats.engine_time_update_ms = engine_tick_stats.time_update_ms;
@@ -818,14 +949,13 @@ int main(int argc, char** argv) {
         app_frame_stats.engine_poll_events_ms = engine_tick_stats.poll_events_ms;
         app_frame_stats.engine_suspended = Engine::suspended;
 
-        // We only want to render when the engine is not suspended
-        if (!Engine::suspended) {
+        // We only want to render when the engine is not suspended, and the renderer has an image to draw into
+        KRAFT_TIMING_STATS_BEGIN(render_block_timer);
+        KRAFT_TIMING_STATS_BEGIN(renderer_prepare_frame_timer);
+        bool frame_started = !Engine::suspended && g_Renderer->PrepareFrame();
+        KRAFT_TIMING_STATS_ACCUM(renderer_prepare_frame_timer, app_frame_stats.renderer_prepare_frame_ms);
+        if (frame_started) {
             app_frame_stats.rendered_frame = true;
-            KRAFT_TIMING_STATS_BEGIN(render_block_timer);
-
-            KRAFT_TIMING_STATS_BEGIN(renderer_prepare_frame_timer);
-            g_Renderer->PrepareFrame();
-            KRAFT_TIMING_STATS_ACCUM(renderer_prepare_frame_timer, app_frame_stats.renderer_prepare_frame_ms);
 
             KRAFT_TIMING_STATS_BEGIN(renderer_begin_main_renderpass_timer);
             g_Renderer->BeginMainRenderpass();
@@ -880,7 +1010,7 @@ int main(int argc, char** argv) {
                     character_states[i].progress = 0.0f;
                 }
 
-                u32 next_point_index = (character_states[i].current_point_index + 1) % active_points_array->num_points;
+                u32   next_point_index = (character_states[i].current_point_index + 1) % active_points_array->num_points;
                 // Vec2f current_point = active_points_array->points[character_states[i].current_point_index];
                 Vec2f next_point = active_points_array->points[next_point_index];
                 f32   offset_x = lerp(character_states[i].current_position.x, next_point.x, character_states[i].progress);
@@ -1078,6 +1208,14 @@ int main(int argc, char** argv) {
             KRAFT_TIMING_STATS_ACCUM(imgui_end_frame_timer, app_frame_stats.imgui_end_frame_ms);
             KRAFT_TIMING_STATS_ACCUM(imgui_total_timer, app_frame_stats.imgui_total_ms);
 
+#if defined(KRAFT_RENDER2D)
+            // Drawn on top of the scene in EndMainRenderpass
+            if (g_overlay && r2d::RendererBeginFrame(Vec4f(0.0f, 0.0f, 0.0f, 0.0f))) {
+                DrawFrameTimeOverlay((f32)(delta_time * 1000.0), (f32)window->FramebufferHeight);
+                r2d::RendererEndFrame();
+            }
+#endif
+
             KRAFT_TIMING_STATS_BEGIN(renderer_end_main_renderpass_timer);
             g_Renderer->EndMainRenderpass();
             KRAFT_TIMING_STATS_ACCUM(renderer_end_main_renderpass_timer, app_frame_stats.renderer_end_main_renderpass_ms);
@@ -1088,11 +1226,11 @@ int main(int argc, char** argv) {
                 if (screenshot_frame_count == 60) {
                     g_Renderer->CaptureNextFrame();
                 } else if (screenshot_frame_count > 60) {
-                    u8*                   pixels = nullptr;
-                    u32                   width = 0;
-                    u32                   height = 0;
-                    r::RendererCaptureStatus status = g_Renderer->TakeCapture(&pixels, &width, &height);
-                    if (status == r::RENDERER_CAPTURE_TAKEN) {
+                    u8*                pixels = nullptr;
+                    u32                width = 0;
+                    u32                height = 0;
+                    FrameCaptureStatus status = g_Renderer->TakeCapture(&pixels, &width, &height);
+                    if (status == FRAME_CAPTURE_TAKEN) {
                         String8 path = StringCopy(scratch.arena, screenshot_path);
                         if (stbi_write_png((const char*)path.ptr, (int)width, (int)height, 4, pixels, (int)width * 4)) {
                             KINFO("Saved a %ux%u screenshot to %S", width, height, path);
@@ -1101,7 +1239,7 @@ int main(int argc, char** argv) {
                         }
 
                         Engine::running = false;
-                    } else if (status == r::RENDERER_CAPTURE_FAILED) {
+                    } else if (status == FRAME_CAPTURE_FAILED) {
                         KERROR("The screenshot couldn't be captured");
                         Engine::running = false;
                     }
@@ -1133,7 +1271,14 @@ int main(int argc, char** argv) {
         KRAFT_TIMING_STATS_SET(app_frame_total_timer, app_frame_stats.total_ms);
     }
 
-    // DestroyRenderer(Renderer);
+    // Have to be destroyed before the device
+#if defined(KRAFT_RENDER2D)
+    if (g_overlay) {
+        r2d::RendererShutdown();
+    }
+#endif
+    app_state.imgui_renderer.Destroy();
+    DestroyRenderer(renderer);
     // DestroyWindow(Window);
     DestroyEngine();
 

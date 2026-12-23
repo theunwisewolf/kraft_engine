@@ -93,31 +93,31 @@ bool ShaderFXParser::GenerateAST(ArenaAllocator* arena, ShaderEffect* effect) {
 bool ShaderFXParser::ParseIdentifier(ArenaAllocator* arena, ShaderEffect* effect, const LexerToken* token) {
     u8 character = token->text.ptr[0];
     switch (character) {
-    case 'S': {
-        if (token->MatchesKeyword(String8Raw("Shader"))) {
-            return this->ParseShaderDeclaration(arena, effect);
-        }
-    } break;
-    case 'L': {
-        if (token->MatchesKeyword(String8Raw("Layout"))) {
-            return this->ParseLayoutBlock(arena, effect);
-        }
-    } break;
-    case 'G': {
-        if (token->MatchesKeyword(String8Raw("GLSL"))) {
-            return this->ParseGLSLBlock(arena, effect);
-        }
-    } break;
-    case 'R': {
-        if (token->MatchesKeyword(String8Raw("RenderState"))) {
-            return this->ParseRenderStateBlock(arena, effect);
-        }
-    } break;
-    case 'V': {
-        if (token->MatchesKeyword(String8Raw("Variant"))) {
-            return this->ParseVariantBlock(arena, effect);
-        }
-    } break;
+        case 'S': {
+            if (token->MatchesKeyword(String8Raw("Shader"))) {
+                return this->ParseShaderDeclaration(arena, effect);
+            }
+        } break;
+        case 'L': {
+            if (token->MatchesKeyword(String8Raw("Layout"))) {
+                return this->ParseLayoutBlock(arena, effect);
+            }
+        } break;
+        case 'G': {
+            if (token->MatchesKeyword(String8Raw("GLSL"))) {
+                return this->ParseGLSLBlock(arena, effect);
+            }
+        } break;
+        case 'R': {
+            if (token->MatchesKeyword(String8Raw("RenderState"))) {
+                return this->ParseRenderStateBlock(arena, effect);
+            }
+        } break;
+        case 'V': {
+            if (token->MatchesKeyword(String8Raw("Variant"))) {
+                return this->ParseVariantBlock(arena, effect);
+            }
+        } break;
     }
 
     return true;
@@ -143,22 +143,22 @@ bool ShaderFXParser::ParseLayoutBlock(ArenaAllocator* arena, ShaderEffect* effec
 
     TempArena scratch = ScratchBegin(&arena, 1);
 
-    u32 vertex_layout_count = 0;
+    u32                     vertex_layout_count = 0;
     VertexLayoutDefinition* vertex_layouts = ArenaPushArray(scratch.arena, VertexLayoutDefinition, 16);
 
-    u32 local_resource_count = 0;
+    u32                         local_resource_count = 0;
     ResourceBindingsDefinition* local_resources = ArenaPushArray(scratch.arena, ResourceBindingsDefinition, 16);
 
-    u32 global_resource_count = 0;
+    u32                         global_resource_count = 0;
     ResourceBindingsDefinition* global_resources = ArenaPushArray(scratch.arena, ResourceBindingsDefinition, 16);
 
-    u32 constant_buffer_count = 0;
+    u32                       constant_buffer_count = 0;
     ConstantBufferDefinition* constant_buffers = ArenaPushArray(scratch.arena, ConstantBufferDefinition, 16);
 
-    u32 uniform_buffer_count = 0;
+    u32                      uniform_buffer_count = 0;
     UniformBufferDefinition* uniform_buffers = ArenaPushArray(scratch.arena, UniformBufferDefinition, 16);
 
-    u32 storage_buffer_count = 0;
+    u32                      storage_buffer_count = 0;
     UniformBufferDefinition* storage_buffers = ArenaPushArray(scratch.arena, UniformBufferDefinition, 16);
 
     while (!this->Lexer->EqualsToken(&token, TokenType::TOKEN_TYPE_CLOSE_BRACE)) {
@@ -297,8 +297,8 @@ bool ShaderFXParser::ParseResourceBindings(ArenaAllocator* arena, ResourceBindin
         return false;
     }
 
-    TempArena scratch = ScratchBegin(&arena, 1);
-    u32 binding_count = 0;
+    TempArena        scratch = ScratchBegin(&arena, 1);
+    u32              binding_count = 0;
     ResourceBinding* bindings = ArenaPushArray(scratch.arena, ResourceBinding, 16);
 
     while (!this->Lexer->EqualsToken(&token, TokenType::TOKEN_TYPE_CLOSE_BRACE)) {
@@ -312,8 +312,12 @@ bool ShaderFXParser::ParseResourceBindings(ArenaAllocator* arena, ResourceBindin
             binding->type = r::ResourceType::UniformBuffer;
         } else if (token.MatchesKeyword(String8Raw("StorageBuffer"))) {
             binding->type = r::ResourceType::StorageBuffer;
+        } else if (token.MatchesKeyword(String8Raw("CombinedTextureSampler"))) {
+            binding->type = r::ResourceType::CombinedTextureSampler;
         } else if (token.MatchesKeyword(String8Raw("Sampler"))) {
             binding->type = r::ResourceType::Sampler;
+        } else if (token.MatchesKeyword(String8Raw("Texture"))) {
+            binding->type = r::ResourceType::Texture;
         } else {
             this->SetError(arena, "Invalid binding type '%S'", token.text);
             return false;
@@ -370,7 +374,7 @@ bool ShaderFXParser::ParseConstantBuffer(ArenaAllocator* arena, ConstantBufferDe
 
     TempArena scratch = ScratchBegin(&arena, 1);
 
-    u32 entry_count = 0;
+    u32                  entry_count = 0;
     ConstantBufferEntry* entries = ArenaPushArray(scratch.arena, ConstantBufferEntry, 16);
 
     while (!this->Lexer->EqualsToken(&token, TokenType::TOKEN_TYPE_CLOSE_BRACE)) {
@@ -432,7 +436,7 @@ bool ShaderFXParser::ParseUniformBuffer(ArenaAllocator* arena, UniformBufferDefi
 
     TempArena scratch = ScratchBegin(&arena, 1);
 
-    u32 entry_count = 0;
+    u32                 entry_count = 0;
     UniformBufferEntry* entries = ArenaPushArray(scratch.arena, UniformBufferEntry, 16);
 
     while (!this->Lexer->EqualsToken(&token, TokenType::TOKEN_TYPE_CLOSE_BRACE)) {
@@ -483,61 +487,61 @@ bool ShaderFXParser::ParseDataType(ArenaAllocator* arena, const LexerToken* curr
     char character = current_token->text.ptr[0];
     out_type->UnderlyingType = r::ShaderDataType::Count;
     switch (character) {
-    case 'f': // "Float", "Float2", "Float3", "Float4"
-    case 'F': {
-        MATCH_FORMAT("float", r::ShaderDataType::Float);
-        MATCH_FORMAT("Float", r::ShaderDataType::Float);
-        MATCH_FORMAT("float2", r::ShaderDataType::Float2);
-        MATCH_FORMAT("Float2", r::ShaderDataType::Float2);
-        MATCH_FORMAT("float3", r::ShaderDataType::Float3);
-        MATCH_FORMAT("Float3", r::ShaderDataType::Float3);
-        MATCH_FORMAT("float4", r::ShaderDataType::Float4);
-        MATCH_FORMAT("Float4", r::ShaderDataType::Float4);
-    } break;
-    case 'm': // "Mat4"
-    case 'M': // "Mat4"
-    {
-        MATCH_FORMAT("mat4", r::ShaderDataType::Mat4);
-        MATCH_FORMAT("Mat4", r::ShaderDataType::Mat4);
-    } break;
-    case 'b': // "Byte", "Byte4N"
-    case 'B': // "Byte", "Byte4N"
-    {
-        MATCH_FORMAT("byte", r::ShaderDataType::Byte);
-        MATCH_FORMAT("Byte", r::ShaderDataType::Byte);
-        MATCH_FORMAT("byte4n", r::ShaderDataType::Byte4N);
-        MATCH_FORMAT("Byte4N", r::ShaderDataType::Byte4N);
-    } break;
-    case 'u': // "UByte", "UByte4N", "UInt", "UInt2", "UInt4"
-    case 'U': // "UByte", "UByte4N", "UInt", "UInt2", "UInt4"
-    {
-        MATCH_FORMAT("ubyte", r::ShaderDataType::UByte);
-        MATCH_FORMAT("UByte", r::ShaderDataType::UByte);
-        MATCH_FORMAT("ubyte4n", r::ShaderDataType::UByte4N);
-        MATCH_FORMAT("UByte4N", r::ShaderDataType::UByte4N);
-        MATCH_FORMAT("uint", r::ShaderDataType::UInt);
-        MATCH_FORMAT("UInt", r::ShaderDataType::UInt);
-        MATCH_FORMAT("uint2", r::ShaderDataType::UInt2);
-        MATCH_FORMAT("UInt2", r::ShaderDataType::UInt2);
-        MATCH_FORMAT("uint4", r::ShaderDataType::UInt4);
-        MATCH_FORMAT("UInt4", r::ShaderDataType::UInt4);
-    } break;
-    case 's': // "Short2", "Short2N", "Short4", "Short4N"
-    case 'S': // "Short2", "Short2N", "Short4", "Short4N"
-    {
-        MATCH_FORMAT("short2", r::ShaderDataType::Short2);
-        MATCH_FORMAT("Short2", r::ShaderDataType::Short2);
-        MATCH_FORMAT("short2n", r::ShaderDataType::Short2N);
-        MATCH_FORMAT("Short2N", r::ShaderDataType::Short2N);
-        MATCH_FORMAT("short4", r::ShaderDataType::Short4);
-        MATCH_FORMAT("Short4", r::ShaderDataType::Short4);
-        MATCH_FORMAT("short4n", r::ShaderDataType::Short4N);
-        MATCH_FORMAT("Short4N", r::ShaderDataType::Short4N);
-    } break;
-    case 't': {
-        MATCH_FORMAT("texID", r::ShaderDataType::TextureID);
-    } break;
-    default: return false;
+        case 'f': // "Float", "Float2", "Float3", "Float4"
+        case 'F': {
+            MATCH_FORMAT("float", r::ShaderDataType::Float);
+            MATCH_FORMAT("Float", r::ShaderDataType::Float);
+            MATCH_FORMAT("float2", r::ShaderDataType::Float2);
+            MATCH_FORMAT("Float2", r::ShaderDataType::Float2);
+            MATCH_FORMAT("float3", r::ShaderDataType::Float3);
+            MATCH_FORMAT("Float3", r::ShaderDataType::Float3);
+            MATCH_FORMAT("float4", r::ShaderDataType::Float4);
+            MATCH_FORMAT("Float4", r::ShaderDataType::Float4);
+        } break;
+        case 'm': // "Mat4"
+        case 'M': // "Mat4"
+        {
+            MATCH_FORMAT("mat4", r::ShaderDataType::Mat4);
+            MATCH_FORMAT("Mat4", r::ShaderDataType::Mat4);
+        } break;
+        case 'b': // "Byte", "Byte4N"
+        case 'B': // "Byte", "Byte4N"
+        {
+            MATCH_FORMAT("byte", r::ShaderDataType::Byte);
+            MATCH_FORMAT("Byte", r::ShaderDataType::Byte);
+            MATCH_FORMAT("byte4n", r::ShaderDataType::Byte4N);
+            MATCH_FORMAT("Byte4N", r::ShaderDataType::Byte4N);
+        } break;
+        case 'u': // "UByte", "UByte4N", "UInt", "UInt2", "UInt4"
+        case 'U': // "UByte", "UByte4N", "UInt", "UInt2", "UInt4"
+        {
+            MATCH_FORMAT("ubyte", r::ShaderDataType::UByte);
+            MATCH_FORMAT("UByte", r::ShaderDataType::UByte);
+            MATCH_FORMAT("ubyte4n", r::ShaderDataType::UByte4N);
+            MATCH_FORMAT("UByte4N", r::ShaderDataType::UByte4N);
+            MATCH_FORMAT("uint", r::ShaderDataType::UInt);
+            MATCH_FORMAT("UInt", r::ShaderDataType::UInt);
+            MATCH_FORMAT("uint2", r::ShaderDataType::UInt2);
+            MATCH_FORMAT("UInt2", r::ShaderDataType::UInt2);
+            MATCH_FORMAT("uint4", r::ShaderDataType::UInt4);
+            MATCH_FORMAT("UInt4", r::ShaderDataType::UInt4);
+        } break;
+        case 's': // "Short2", "Short2N", "Short4", "Short4N"
+        case 'S': // "Short2", "Short2N", "Short4", "Short4N"
+        {
+            MATCH_FORMAT("short2", r::ShaderDataType::Short2);
+            MATCH_FORMAT("Short2", r::ShaderDataType::Short2);
+            MATCH_FORMAT("short2n", r::ShaderDataType::Short2N);
+            MATCH_FORMAT("Short2N", r::ShaderDataType::Short2N);
+            MATCH_FORMAT("short4", r::ShaderDataType::Short4);
+            MATCH_FORMAT("Short4", r::ShaderDataType::Short4);
+            MATCH_FORMAT("short4n", r::ShaderDataType::Short4N);
+            MATCH_FORMAT("Short4N", r::ShaderDataType::Short4N);
+        } break;
+        case 't': {
+            MATCH_FORMAT("texID", r::ShaderDataType::TextureID);
+        } break;
+        default: return false;
     }
 
     // Invalid type
@@ -547,7 +551,7 @@ bool ShaderFXParser::ParseDataType(ArenaAllocator* arena, const LexerToken* curr
     }
 
     // Is this an array type?
-    u64 current_cursor_position = Lexer->position;
+    u64        current_cursor_position = Lexer->position;
     LexerToken next_token;
     if (LexerError ErrorCode = Lexer->NextToken(&next_token)) {
         this->SetError(arena, PARSER_ERROR_NEXT_TOKEN_READ_FAILED, ErrorCode);
@@ -622,19 +626,19 @@ bool ShaderFXParser::ParseNamedToken(ArenaAllocator* arena, const LexerToken* cu
 }
 
 bool ShaderFXParser::ParseVertexLayout(ArenaAllocator* arena, VertexLayoutDefinition* layout) {
-    const int MAX_ATTRIBUTES = 16;
-    const int MAX_BINDINGS = 16;
+    const int  MAX_ATTRIBUTES = 16;
+    const int  MAX_BINDINGS = 16;
     LexerToken token;
     if (!this->Lexer->ExpectToken(&token, TokenType::TOKEN_TYPE_OPEN_BRACE)) {
         this->SetError(arena, PARSER_ERROR_TOKEN_MISMATCH, TokenType::String(TokenType::TOKEN_TYPE_OPEN_BRACE), TokenType::String(token.type));
         return false;
     }
 
-    TempArena scratch = ScratchBegin(&arena, 1);
-    VertexAttribute* attributes = ArenaPushArray(scratch.arena, VertexAttribute, MAX_ATTRIBUTES);
-    u32 attribute_count = 0;
+    TempArena           scratch = ScratchBegin(&arena, 1);
+    VertexAttribute*    attributes = ArenaPushArray(scratch.arena, VertexAttribute, MAX_ATTRIBUTES);
+    u32                 attribute_count = 0;
     VertexInputBinding* bindings = ArenaPushArray(scratch.arena, VertexInputBinding, MAX_BINDINGS);
-    u32 binding_count = 0;
+    u32                 binding_count = 0;
 
     while (!this->Lexer->EqualsToken(&token, TokenType::TOKEN_TYPE_CLOSE_BRACE)) {
         if (token.type != TokenType::TOKEN_TYPE_IDENTIFIER) {
@@ -1069,7 +1073,7 @@ bool ShaderFXParser::ParseVariantBlock(ArenaAllocator* arena, ShaderEffect* effe
 
     TempArena scratch = ScratchBegin(&arena, 1);
 
-    u32 shader_def_count = 0;
+    u32                                  shader_def_count = 0;
     VariantDefinition::ShaderDefinition* shader_defs = ArenaPushArray(scratch.arena, VariantDefinition::ShaderDefinition, KRAFT_SHADERFX_MAX_SHADER_VARIANTS);
 
     while (!this->Lexer->EqualsToken(&token, TokenType::TOKEN_TYPE_CLOSE_BRACE)) {

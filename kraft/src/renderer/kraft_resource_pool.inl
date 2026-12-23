@@ -1,5 +1,9 @@
 #pragma once
 
+#include <containers/kraft_array.h>
+#include <core/kraft_core_includes.h>
+#include <renderer/kraft_renderer_types.h>
+
 namespace kraft::r {
 template <typename T> struct Handle;
 }
@@ -19,10 +23,15 @@ template <typename ConcreteType, typename Type> struct Pool {
     u64 allocated_size_in_bytes = 0;
     Type* auxiliary_data;
     ConcreteType* data;
+    // The generation goes up when a slot is taken and again when it's freed, so odd means in use
+    // A handle to a destroyed texture has an old generation, so it never matches the texture that's in the slot now
     HandleType* handles;
     u16* free_list;
 
-    Array<HandleType> deleted_items[3] = {};
+    // One list per frame; a resource stays here until no frame in flight can still be using it
+    // With 2 frames in flight, something deleted in frame 10 is safe to destroy from frame 12 on, once the GPU is done with frame 10
+    static constexpr u32 DELETED_ITEMS_ARRAY_COUNT = KRAFT_RENDERER_MAX_FRAMES_IN_FLIGHT + 1;
+    Array<HandleType> deleted_items[DELETED_ITEMS_ARRAY_COUNT] = {};
     u32 active_deleted_items_array = 0;
 
     void Grow(u16 element_count) {
@@ -111,8 +120,8 @@ template <typename ConcreteType, typename Type> struct Pool {
         HandleType& handle = this->handles[index];
         handle.index = index;
         handle.generation++;
-        // Skip generation 0 - The sentinel!
-        if (handle.generation == 0)
+        // 0xffff is the generation of an invalid handle
+        if (handle.generation == 0xffff)
             handle.generation = 1;
 
         this->auxiliary_data[handle.index] = auxiliary_data;
@@ -133,12 +142,16 @@ template <typename ConcreteType, typename Type> struct Pool {
         return this->pool_size;
     }
 
+    bool InUse(u64 index) const {
+        return this->handles[index].generation % 2 == 1;
+    }
+
     // Iterates over all alive entries in the pool
     // Callback signature: void(u16 index, ConcreteType* resource, Type* metadata)
     template <typename Fn>
     void ForEach(Fn callback) {
         for (u16 i = 0; i < this->pool_size; i++) {
-            if (this->handles[i].generation != 0) {
+            if (this->InUse(i)) {
                 callback(i, &this->data[i], &this->auxiliary_data[i]);
             }
         }
@@ -149,13 +162,13 @@ template <typename ConcreteType, typename Type> struct Pool {
             return;
 
         u16 index = handle.index;
-        this->handles[index].generation = 0; // Invalidate the handle
+        this->handles[index].generation++; // Invalidate the handle
         this->deleted_items[this->active_deleted_items_array].Push(this->handles[index]);
     }
 
     void Delete(HandleType handle) {
-        if (handle.generation != 0) {
-            KERROR("Deleting a handle with generation > 0 | Index = %d, Generation = %d", handle.index, handle.generation);
+        if (handle.generation % 2 == 1) {
+            KERROR("Deleting a handle that's still in use | Index = %d, Generation = %d", handle.index, handle.generation);
             return;
         }
 
@@ -168,20 +181,10 @@ template <typename ConcreteType, typename Type> struct Pool {
         this->free_list_top--;
     }
 
-    const Array<HandleType>& GetItemsToDelete() {
-        return this->deleted_items[(this->active_deleted_items_array + 2) % 3];
-    }
-
-    void PrepareDeleteArraysForNextFrame() {
-        u32 n2 = (this->active_deleted_items_array + 2) % 3;
-        this->deleted_items[n2].Clear();
-
-        this->active_deleted_items_array = (this->active_deleted_items_array + 1) % 3;
-    }
-
-    // Removes any resources pending deletion
+    // Call once a frame; destroys the resources that no frame in flight can still be using
     void Cleanup(PoolCleanupFunction callback) {
-        const auto& resources_to_delete = this->GetItemsToDelete();
+        u32 oldest = (this->active_deleted_items_array + 1) % DELETED_ITEMS_ARRAY_COUNT;
+        Array<HandleType>& resources_to_delete = this->deleted_items[oldest];
         for (int i = 0; i < resources_to_delete.Size(); i++) {
             ConcreteType* resource = &this->data[resources_to_delete[i].index];
             callback(resource);
@@ -189,7 +192,17 @@ template <typename ConcreteType, typename Type> struct Pool {
             this->Delete(resources_to_delete[i]);
         }
 
-        this->PrepareDeleteArraysForNextFrame();
+        resources_to_delete.Clear();
+        this->active_deleted_items_array = oldest;
+    }
+
+    // At shutdown, once the GPU is done with everything: calls `callback` on every place in the pool, to destroy what's left
+    // Places that hold nothing are zeroed, which `callback` has to allow for
+    void CleanupAll(PoolCleanupFunction callback) {
+        for (u32 i = 0; i < this->pool_size; i++) {
+            callback(&this->data[i]);
+            this->data[i] = {};
+        }
     }
 };
 

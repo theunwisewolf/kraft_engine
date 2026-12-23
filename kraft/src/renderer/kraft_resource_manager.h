@@ -17,6 +17,7 @@ struct CommandBuffer;
 struct CommandPool;
 struct PhysicalDeviceFormatSpecs;
 struct BufferView;
+struct PipelineDescription;
 struct UploadBufferDescription;
 struct ReadTextureDataDescription;
 struct TextureDescription;
@@ -25,18 +26,24 @@ struct BufferDescription;
 struct RenderPassDescription;
 struct CommandBufferDescription;
 struct CommandPoolDescription;
+struct BindGroup;
+struct BindGroupDescription;
+struct Pipeline;
 
-struct ResourceManager {
+struct ResourceManager
+{
     void (*Clear)();
 
     // Creation apis
     Handle<Texture> (*CreateTexture)(const TextureDescription& description) = 0;
     Handle<TextureSampler> (*CreateTextureSampler)(const TextureSamplerDescription& description) = 0;
     Handle<Buffer> (*CreateBuffer)(const BufferDescription& description) = 0;
+    // Vulkan only: render passes, command buffers, command pools and GetBufferDeviceAddress are null on the other APIs
     Handle<RenderPass> (*CreateRenderPass)(const RenderPassDescription& description) = 0;
     Handle<CommandBuffer> (*CreateCommandBuffer)(const CommandBufferDescription& description) = 0;
     Handle<CommandPool> (*CreateCommandPool)(const CommandPoolDescription& description) = 0;
     Handle<BindGroup> (*CreateBindGroup)(const BindGroupDescription& description) = 0;
+    Handle<Pipeline> (*CreatePipeline)(const PipelineDescription& description) = 0;
     // virtual Handle<ShaderEffect> CreateShaderEffect(ShaderEffectDescription description) = 0;
 
     // Destruction apis
@@ -47,26 +54,52 @@ struct ResourceManager {
     void (*DestroyRenderPass)(Handle<RenderPass> handle) = 0;
     void (*DestroyCommandBuffer)(Handle<CommandBuffer> handle);
     void (*DestroyCommandPool)(Handle<CommandPool> handle) = 0;
+    void (*DestroyBindGroup)(Handle<BindGroup> handle) = 0;
+    void (*DestroyPipeline)(Handle<Pipeline> handle) = 0;
 
     // Access apis
     u8* (*GetBufferData)(Handle<Buffer> buffer) = 0;
     u64 (*GetBufferDeviceAddress)(Handle<Buffer> buffer) = 0;
 
-    // Creates a temporary buffer that gets destroyed at the end of the frame
-    BufferView (*CreateTempBuffer)(u64 size) = 0;
+    // Gives out memory the GPU reads only this frame, such as vertices rebuilt every frame; no need to free it
+    // Write to BufferView::Ptr before the next draw; the memory is reused when this frame slot comes around again
+    // Returns an empty BufferView if there's no room for another block
+    BufferView (*AllocateFrameMemory)(u64 size, u64 alignment, u64 usage) = 0;
 
-    // Uploads data from the the `Buffer` to the `Texture`
+    // Creates a temp buffer from the frame memory
+    // Fill it, then pass it to UploadBuffer or UploadTexture as the source
+    BufferView CreateTempBuffer(u64 size);
+
+    // Uploads data from the `Buffer` to the `Texture`
+    // From buffer_offset on, the buffer has to hold the whole texture, packed as WriteTexture wants it
+    // The size isn't checked: if the buffer is too small, the GPU copies past its end
     bool (*UploadTexture)(Handle<Texture> texture, Handle<Buffer> buffer, u64 buffer_offset) = 0;
+
+    // Writes to an already created texture on the GPU
+    // `pixels` has to hold the whole texture: width * height * channels bytes, row by row from the top with no gaps; null fills it with zeros
+    // The size can't be checked: if `pixels` is smaller, this reads past its end, which crashes or puts garbage in the texture
+    // The pixels are copied, so they can be freed once this returns
+    // Returns false if the handle isn't valid or the upload fails
+    bool (*WriteTexture)(Handle<Texture> texture, const void* pixels) = 0;
+
     // Uploads raw buffer data to the GPU
+    // SrcSize bytes have to fit in both buffers after their offsets, which isn't checked
     bool (*UploadBuffer)(const UploadBufferDescription& description) = 0;
+
+    // Reads a texture's pixels back into OutBuffer; waits for the GPU
+    // The pixels are in the texture's format, top row first
+    // Returns false if OutBuffer is too small or the texture can't be read
     bool (*ReadTextureData)(const ReadTextureDataDescription& description) = 0;
 
     Texture* (*GetTextureMetadata)(Handle<Texture> handle) = 0;
     RenderPass* (*GetRenderPassMetadata)(Handle<RenderPass> handle) = 0;
-    void (*StartFrame)(u64 frame_number) = 0;
+
+    // Starts a frame slot, so the memory AllocateFrameMemory gave out the last time it was used can be reused
+    // Call once the GPU is done with the slot's last frame; GraphicsDevice::BeginFrame and VulkanBeginSwapchainFrame already do
+    void (*StartFrame)(u64 frame_slot) = 0;
     void (*EndFrame)(u64 frame_number) = 0;
 
-    void SetPhysicalDeviceFormatSpecs(const PhysicalDeviceFormatSpecs& specifications);
+    void                             SetPhysicalDeviceFormatSpecs(const PhysicalDeviceFormatSpecs& specifications);
     const PhysicalDeviceFormatSpecs& GetPhysicalDeviceFormatSpecs() const;
 };
 

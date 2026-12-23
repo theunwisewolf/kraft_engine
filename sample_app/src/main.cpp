@@ -55,6 +55,67 @@ static bool OnKeyPress(EventType type, void* sender, void* listener, EventData e
     return false;
 }
 
+struct FrameBench
+{
+    u32  count;
+    u32  seen;
+    u32  recorded;
+    // The app quits once this is set
+    bool done;
+    f64  times_ms[20000];
+};
+
+static FrameBench g_frame_bench;
+
+static int CompareFrameTimes(const void* a, const void* b) {
+    f64 x = *(const f64*)a;
+    f64 y = *(const f64*)b;
+    return x < y ? -1 : (x > y ? 1 : 0);
+}
+
+// Logs a BENCH line and returns true once `count` frames are recorded
+static bool FrameBenchAdd(FrameBench* bench, f64 frame_ms, const char* app_name, Window* window) {
+    if (bench->count == 0 || bench->recorded >= bench->count) {
+        return false;
+    }
+
+    bench->seen++;
+    if (bench->seen <= 300) {
+        return false;
+    }
+
+    if (bench->count > 20000) {
+        bench->count = 20000;
+    }
+
+    bench->times_ms[bench->recorded++] = frame_ms;
+    if (bench->recorded < bench->count) {
+        return false;
+    }
+
+    f64 sum = 0.0;
+    for (u32 i = 0; i < bench->recorded; i++) {
+        sum += bench->times_ms[i];
+    }
+
+    qsort(bench->times_ms, bench->recorded, sizeof(f64), CompareFrameTimes);
+    u32 last = bench->recorded - 1;
+    KINFO(
+        "BENCH app=%s size=%dx%d frames=%u fps=%.1f mean=%.3f median=%.3f p95=%.3f p99=%.3f",
+        app_name,
+        window->FramebufferWidth,
+        window->FramebufferHeight,
+        bench->recorded,
+        1000.0 * bench->recorded / sum,
+        sum / bench->recorded,
+        bench->times_ms[last / 2],
+        bench->times_ms[(u32)(last * 0.95)],
+        bench->times_ms[(u32)(last * 0.99)]
+    );
+    bench->done = true;
+    return true;
+}
+
 int main(int argc, char** argv) {
     static DebugCamera debug_camera;
 
@@ -88,6 +149,14 @@ int main(int argc, char** argv) {
     };
     CreateEngine(&config);
 
+    // --bench <frames>: logs the frame times as a BENCH line, then quits; the first 300 frames are skipped while everything loads
+    const String8Array bench_args = Engine::GetCommandLineArgs();
+    for (u64 i = 1; i + 1 < bench_args.count; i++) {
+        if (StringEqual(bench_args.ptr[i], S("--bench"))) {
+            StringParseU32(bench_args.ptr[i + 1], &g_frame_bench.count);
+        }
+    }
+
     EventSystem::Listen(EVENT_TYPE_WINDOW_RESIZE, game_state, OnWindowResize);
     EventSystem::Listen(EVENT_TYPE_KEY_UP, game_state, OnKeyPress);
 
@@ -96,6 +165,7 @@ int main(int argc, char** argv) {
         .Width = 1280,
         .Height = 768,
         .StartMaximized = true,
+        .Focused = g_frame_bench.count == 0,
     });
 
     auto renderer = CreateRenderer({
@@ -138,7 +208,7 @@ int main(int argc, char** argv) {
             .texture = shadow_pass_depth_surface.depth_pass,
             .sampler = shadow_pass_depth_surface.texture_sampler,
             .binding = 0,
-            .type = r::ResourceType::Sampler,
+            .type = r::ResourceType::CombinedTextureSampler,
         },
     };
     auto shadow_bind_group = r::ResourceManager->CreateBindGroup({
@@ -161,15 +231,20 @@ int main(int argc, char** argv) {
         f64 frame_start_time = Platform::GetAbsoluteTime();
         f64 delta_time = frame_start_time - app_state.last_time;
         Time::delta_time = delta_time;
+        FrameBenchAdd(&g_frame_bench, delta_time * 1000.0, "sample_app", window);
         app_state.time_since_last_frame += delta_time;
         app_state.last_time = frame_start_time;
 
         // Poll events
         Engine::Tick();
+        // The tick sets Engine::running, so this has to come after it
+        if (g_frame_bench.done) {
+            Engine::running = false;
+        }
         ShaderSystem::ProcessHotReload();
 
-        // We only want to render when the engine is not suspended
-        if (!Engine::suspended) {
+        // We only want to render when the engine is not suspended, and the renderer has an image to draw into
+        if (!Engine::suspended && g_Renderer->PrepareFrame()) {
             // f32 final_angle = ((Sin(DegToRadians(angle)) * Sin(DegToRadians(angle))) / 100.0f /** 0.5f + 0.5f*/) * 360.0f;
             last_angle = angle;
             // constexpr f32 x = 1 / 60.0f;
@@ -178,7 +253,6 @@ int main(int argc, char** argv) {
 
             Camera* camera = debug_camera.Update((f32)delta_time, (float)window->Width / (float)window->Height);
             g_Renderer->Camera = camera;
-            g_Renderer->PrepareFrame();
 
             // Off-screen shadow pass (render from the sun's perspective)
             Vec3f sun_position = -sun_direction * sun_distance;
@@ -311,6 +385,9 @@ int main(int argc, char** argv) {
         ScratchEnd(scratch);
     }
 
+    // Has to be destroyed before the device
+    app_state.imgui_renderer.Destroy();
+    DestroyRenderer(renderer);
     DestroyEngine();
 
     return 0;

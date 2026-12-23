@@ -9,8 +9,6 @@ struct ufbx_material;
 
 namespace kraft {
 
-enum TextureMapType : u8;
-
 struct Geometry;
 struct Material;
 struct Texture;

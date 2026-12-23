@@ -15,7 +15,6 @@
 #include <shaderfx/kraft_shaderfx_includes.h>
 
 #if defined(KRAFT_GUI_APP)
-#define VOLK_IMPLEMENTATION
 #include <volk/volk.h>
 #endif
 
@@ -32,6 +31,10 @@
 #include <systems/kraft_systems_includes.cpp>
 #include <renderer/kraft_renderer_includes.cpp>
 #include <world/kraft_world_includes.cpp>
+
+#if defined(KRAFT_RENDER2D)
+#include <render2d/kraft_render2d_includes.cpp>
+#endif
 
 // Vendor
 #include <imgui/imgui_includes.h>

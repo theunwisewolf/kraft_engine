@@ -1,10 +1,16 @@
 #pragma once
 
+#include <containers/kraft_array.h>
+#include <core/kraft_core_includes.h>
+
 // 1: the Vulkan backend draws with dynamic rendering, without VkRenderPass or VkFramebuffer objects
 // 0: it draws with render passes and framebuffers, and each RenderSurface keeps a render pass
 #ifndef KRAFT_ENABLE_VK_DYNAMIC_RENDERING
 #define KRAFT_ENABLE_VK_DYNAMIC_RENDERING 1
 #endif
+
+// Frames the CPU can record ahead of the GPU; per-frame resources have this many copies
+#define KRAFT_RENDERER_MAX_FRAMES_IN_FLIGHT 3
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -20,6 +26,7 @@ struct ShaderUniform;
 struct World;
 struct ArenaAllocator;
 struct RendererOptions;
+struct FrameCapture;
 
 namespace r {
 
@@ -28,6 +35,8 @@ struct CommandBuffer;
 struct Buffer;
 struct RenderSurface;
 struct BindGroup;
+struct Pipeline;
+struct GraphicsFrame;
 
 // Templated only for type-safety
 template <typename T> struct Handle
@@ -81,7 +90,6 @@ enum RenderQueue
     RENDER_QUEUE_OVERLAY = 3000,
 };
 
-// Per-draw constants — pushed via vkCmdPushConstants (128 bytes max)
 struct DrawConstants
 {
     mat4 model; // 64 bytes
@@ -139,21 +147,6 @@ struct GeometryDrawData
     u32 VertexByteOffset; // Byte offset into the vertex buffer — baked into BDA pointer
 };
 
-struct GeometryDescription
-{
-    Handle<Buffer> VertexBuffer;
-    u32            VertexBufferOffset; // Byte offset into the vertex buffer
-    u32            VertexCount;
-    const void*    Vertices;
-    u32            VertexSize;
-
-    Handle<Buffer> IndexBuffer;
-    u32            IndexBufferOffset; // Byte offset into the index buffer
-    u32            IndexCount;
-    const void*    Indices;
-    u32            IndexSize;
-};
-
 struct Renderable
 {
     Mat4f             ModelMatrix;
@@ -198,51 +191,25 @@ struct RenderPacket
     Mat4f ViewMatrix;
 };
 
-struct DeviceInfoT
-{
-};
-
-// A frame read back from the GPU
-// pixels is RGBA with alpha 255, the top row first, width * height * 4 bytes, from Malloc under MEMORY_TAG_RENDERER
-struct FrameCapture
-{
-    u8* pixels;
-    u32 width;
-    u32 height;
-};
-
 struct RendererBackend
 {
-    bool (*Init)(ArenaAllocator* Arena, RendererOptions* Config);
+    // Lowers options->msaa_samples to what the GPU supports
+    bool (*Init)(ArenaAllocator* arena, RendererOptions* options);
     bool (*Shutdown)();
-    int (*PrepareFrame)();
-    bool (*BeginFrame)();
-    // Ends the main render pass, submits the frame and shows it
+    // Starts a frame at the window's current size
+    // Returns false if there's nothing to draw into, such as when the window is minimized; skip the frame then
+    bool (*BeginFrame)(GraphicsFrame* out_frame);
+    // Draws the overlay, submits the frame and shows it
     // When capture isn't null, the frame is also read back into it; capture->pixels stays null when that fails
     bool (*EndFrame)(FrameCapture* capture);
-    void (*OnResize)(int width, int height);
 
     // Shader
-    void (*UseShader)(const Shader* Shader, u32 VariantIndex);
     void (*ApplyGlobalShaderProperties)(Shader* shader, Handle<Buffer> ubo_buffer, Handle<Buffer> materials_buffer);
-    void (*ApplyLocalShaderProperties)(Shader* ActiveShader, void* Data);
-    void (*CreateRenderPipeline)(Shader* Shader);
-    void (*DestroyRenderPipeline)(Shader* Shader);
+    void (*CreateRenderPipeline)(Shader* shader);
+    void (*DestroyRenderPipeline)(Shader* shader);
     void (*UpdateTextures)(Handle<Texture>* textures, u64 texture_count);
 
-    // Geometry
-    void (*DrawGeometryData)(GeometryDrawData draw_data, Handle<Buffer> index_buffer);
-    bool (*CreateGeometry)(const GeometryDescription& description);
-    bool (*UpdateGeometry)(const GeometryDescription& description);
-
-    // Render Passes
-    void (*BeginSurface)(RenderSurface* surface);
-    void (*EndSurface)(RenderSurface* surface);
-
     void (*CmdSetCustomBuffer)(Shader* shader, Handle<Buffer> buffer, u32 set_idx, u32 binding_idx);
-    void (*BindBindGroup)(Shader* shader, Handle<BindGroup> bind_group);
-
-    DeviceInfoT DeviceInfo;
 };
 
 struct Vertex2D
@@ -312,24 +279,24 @@ struct ShaderDataType
 
     static u64 SizeOf(ShaderDataType Value) {
         switch (Value.UnderlyingType) {
-        case Float:     return 1 * sizeof(f32) * Value.ArraySize;
-        case Float2:    return 2 * sizeof(f32) * Value.ArraySize;
-        case Float3:    return 3 * sizeof(f32) * Value.ArraySize;
-        case Float4:    return 4 * sizeof(f32) * Value.ArraySize;
-        case Mat4:      return 16 * sizeof(f32) * Value.ArraySize;
-        case Byte:      return 1 * sizeof(byte) * Value.ArraySize;
-        case Byte4N:    return 4 * sizeof(byte) * Value.ArraySize;
-        case UByte:     return 4 * sizeof(byte) * Value.ArraySize;
-        case UByte4N:   return 4 * sizeof(byte) * Value.ArraySize;
-        case Short2:    return 2 * sizeof(i16) * Value.ArraySize;
-        case Short2N:   return 2 * sizeof(i16) * Value.ArraySize;
-        case Short4:    return 4 * sizeof(i16) * Value.ArraySize;
-        case Short4N:   return 4 * sizeof(i16) * Value.ArraySize;
-        case UInt:      return 1 * sizeof(u32) * Value.ArraySize;
-        case UInt2:     return 2 * sizeof(u32) * Value.ArraySize;
-        case UInt4:     return 4 * sizeof(u32) * Value.ArraySize;
-        case TextureID: return sizeof(u32);
-        case Count:     return 0;
+            case Float:     return 1 * sizeof(f32) * Value.ArraySize;
+            case Float2:    return 2 * sizeof(f32) * Value.ArraySize;
+            case Float3:    return 3 * sizeof(f32) * Value.ArraySize;
+            case Float4:    return 4 * sizeof(f32) * Value.ArraySize;
+            case Mat4:      return 16 * sizeof(f32) * Value.ArraySize;
+            case Byte:      return 1 * sizeof(byte) * Value.ArraySize;
+            case Byte4N:    return 4 * sizeof(byte) * Value.ArraySize;
+            case UByte:     return 4 * sizeof(byte) * Value.ArraySize;
+            case UByte4N:   return 4 * sizeof(byte) * Value.ArraySize;
+            case Short2:    return 2 * sizeof(i16) * Value.ArraySize;
+            case Short2N:   return 2 * sizeof(i16) * Value.ArraySize;
+            case Short4:    return 4 * sizeof(i16) * Value.ArraySize;
+            case Short4N:   return 4 * sizeof(i16) * Value.ArraySize;
+            case UInt:      return 1 * sizeof(u32) * Value.ArraySize;
+            case UInt2:     return 2 * sizeof(u32) * Value.ArraySize;
+            case UInt4:     return 4 * sizeof(u32) * Value.ArraySize;
+            case TextureID: return sizeof(u32);
+            case Count:     return 0;
         }
 
         return 0;
@@ -337,24 +304,24 @@ struct ShaderDataType
 
     static u64 GetAlignment(ShaderDataType Value) {
         switch (Value.UnderlyingType) {
-        case Float:     return 4;
-        case Float2:    return 8;
-        case Float3:    return 16;
-        case Float4:    return 16;
-        case Mat4:      return 16;
-        case Byte:      return 1;
-        case Byte4N:    return 4;
-        case UByte:     return 1;
-        case UByte4N:   return 4;
-        case Short2:    return 4;
-        case Short2N:   return 4;
-        case Short4:    return 8;
-        case Short4N:   return 8;
-        case UInt:      return 4;
-        case UInt2:     return 8;
-        case UInt4:     return 16;
-        case TextureID: return 4;
-        case Count:     return 1;
+            case Float:     return 4;
+            case Float2:    return 8;
+            case Float3:    return 16;
+            case Float4:    return 16;
+            case Mat4:      return 16;
+            case Byte:      return 1;
+            case Byte4N:    return 4;
+            case UByte:     return 1;
+            case UByte4N:   return 4;
+            case Short2:    return 4;
+            case Short2N:   return 4;
+            case Short4:    return 8;
+            case Short4N:   return 8;
+            case UInt:      return 4;
+            case UInt2:     return 8;
+            case UInt4:     return 16;
+            case TextureID: return 4;
+            case Count:     return 1;
         }
 
         return 0;
@@ -403,20 +370,25 @@ static const char* String(Enum Value) {
 } // namespace VertexInputRate
 
 namespace ResourceType {
+// Saved as numbers in .bkfx files, so only add new ones at the end
 enum Enum
 {
-    Sampler,
+    CombinedTextureSampler,
     UniformBuffer,
     StorageBuffer,
     ConstantBuffer,
+    Sampler,
+    Texture,
     Count,
 };
 
 static const char* Strings[] = {
-    "Sampler",
+    "CombinedTextureSampler",
     "UniformBuffer",
     "StorageBuffer",
     "ConstantBuffer",
+    "Sampler",
+    "Texture",
     "Count",
 };
 
@@ -572,7 +544,7 @@ namespace Format {
 enum Enum
 {
     // Color Formats
-    RED,
+    R8_UNORM,
     R32_SFLOAT,
     RGBA8_UNORM,
     RGB8_UNORM,
@@ -588,7 +560,7 @@ enum Enum
 };
 
 static const char* Strings[] = {
-    "RED",
+    "R8_UNORM",
     "R32_SFLOAT",
     "RGBA8_UNORM",
     "RGB8_UNORM",
@@ -625,6 +597,36 @@ static const char* String(Enum Value) {
     return (Value < Enum::Count ? Strings[(int)Value] : "Unsupported");
 }
 }; // namespace TextureTiling
+
+namespace TextureSwizzle {
+enum Enum
+{
+    // Keeps the channel as it is
+    Identity,
+    Zero,
+    One,
+    R,
+    G,
+    B,
+    A,
+    Count,
+};
+
+static const char* Strings[] = {
+    "Identity",
+    "Zero",
+    "One",
+    "R",
+    "G",
+    "B",
+    "A",
+    "Count",
+};
+
+static const char* String(Enum Value) {
+    return (Value < Enum::Count ? Strings[(int)Value] : "Unsupported");
+}
+}; // namespace TextureSwizzle
 
 namespace TextureType {
 enum Enum
@@ -791,6 +793,8 @@ enum MemoryPropertyFlags
     MEMORY_PROPERTY_FLAGS_DEVICE_LOCAL = 1 << 0,
     MEMORY_PROPERTY_FLAGS_HOST_VISIBLE = 1 << 1,
     MEMORY_PROPERTY_FLAGS_HOST_COHERENT = 1 << 2,
+    // For buffers the CPU reads back: a 900x700 frame takes 1 ms with this and 250 ms without
+    // Ignored if the GPU doesn't have this kind of memory
     MEMORY_PROPERTY_FLAGS_HOST_CACHED = 1 << 3,
 };
 
@@ -868,51 +872,53 @@ static const char* String(Enum Value) {
 
 struct DepthTarget
 {
-    Handle<Texture>     Texture;
-    LoadOp::Enum        LoadOperation = LoadOp::Clear;
-    StoreOp::Enum       StoreOperation = StoreOp::Store;
-    LoadOp::Enum        StencilLoadOperation = LoadOp::Clear;
-    StoreOp::Enum       StencilStoreOperation = StoreOp::Store;
-    TextureLayout::Enum NextUsage = TextureLayout::DepthStencil;
-    f32                 Depth = 1.0f;
-    u32                 Stencil = 0;
+    Handle<Texture>     texture;
+    LoadOp::Enum        load_op = LoadOp::Clear;
+    StoreOp::Enum       store_op = StoreOp::Store;
+    LoadOp::Enum        stencil_load_op = LoadOp::Clear;
+    StoreOp::Enum       stencil_store_op = StoreOp::Store;
+    TextureLayout::Enum next_usage = TextureLayout::DepthStencil;
+    f32                 depth = 1.0f;
+    u32                 stencil = 0;
 };
 
 struct ColorTarget
 {
-    Handle<Texture>     Texture;
-    LoadOp::Enum        LoadOperation = LoadOp::Clear;
-    StoreOp::Enum       StoreOperation = StoreOp::Store;
-    TextureLayout::Enum NextUsage = TextureLayout::RenderTarget;
-    Vec4f               ClearColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    Handle<Texture>     texture;
+    LoadOp::Enum        load_op = LoadOp::Clear;
+    StoreOp::Enum       store_op = StoreOp::Store;
+    TextureLayout::Enum next_usage = TextureLayout::RenderTarget;
+    Vec4f               clear_color = {0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct TextureSamplerDescription
 {
-    const char* DebugName = "";
+    const char* debug_name = "";
 
-    TextureFilter::Enum     MinFilter = TextureFilter::Linear;
-    TextureFilter::Enum     MagFilter = TextureFilter::Linear;
-    TextureWrapMode::Enum   WrapModeU = TextureWrapMode::Repeat;
-    TextureWrapMode::Enum   WrapModeV = TextureWrapMode::Repeat;
-    TextureWrapMode::Enum   WrapModeW = TextureWrapMode::Repeat;
-    TextureMipMapMode::Enum MipMapMode = TextureMipMapMode::Linear;
-    CompareOp::Enum         Compare = CompareOp::Never;
-    bool                    AnisotropyEnabled = true;
+    TextureFilter::Enum     min_filter = TextureFilter::Linear;
+    TextureFilter::Enum     mag_filter = TextureFilter::Linear;
+    TextureWrapMode::Enum   wrap_mode_u = TextureWrapMode::Repeat;
+    TextureWrapMode::Enum   wrap_mode_v = TextureWrapMode::Repeat;
+    TextureWrapMode::Enum   wrap_mode_w = TextureWrapMode::Repeat;
+    TextureMipMapMode::Enum mip_map_mode = TextureMipMapMode::Linear;
+    CompareOp::Enum         compare = CompareOp::Never;
+    bool                    anisotropy_enabled = true;
 };
 
 struct TextureDescription
 {
-    const char* DebugName = "";
+    const char* debug_name = "";
 
-    Vec4f                   Dimensions;
-    Format::Enum            Format;
-    u64                     Usage;
-    TextureTiling::Enum     Tiling = TextureTiling::Optimal;
-    TextureType::Enum       Type = TextureType::Type2D;
-    TextureSampleCountFlags SampleCount = TEXTURE_SAMPLE_COUNT_FLAGS_1;
-    u32                     MipLevels = 1;
-    SharingMode::Enum       SharingMode = SharingMode::Exclusive;
+    Vec4f                   dimensions;
+    Format::Enum            format;
+    // TextureUsageFlags
+    u64                     usage;
+    TextureTiling::Enum     tiling = TextureTiling::Optimal;
+    TextureType::Enum       type = TextureType::Type2D;
+    TextureSampleCountFlags sample_count = TEXTURE_SAMPLE_COUNT_FLAGS_1;
+    u32                     mip_levels = 1;
+    SharingMode::Enum       sharing_mode = SharingMode::Exclusive;
+    TextureSwizzle::Enum    swizzle[4] = {};
 };
 
 struct BufferDescription
@@ -945,30 +951,30 @@ struct BufferView
 
 struct RenderPassSubpass
 {
-    bool      DepthTarget = false;
-    Array<u8> ColorTargetSlots;
+    bool      depth_target = false;
+    Array<u8> color_target_slots;
 };
 
 struct RenderPassLayout
 {
-    Array<RenderPassSubpass> Subpasses;
+    Array<RenderPassSubpass> subpasses;
 };
 
 struct RenderPassDescription
 {
-    const char* DebugName;
+    const char* debug_name;
 
-    Vec4f              Dimensions;
-    Array<ColorTarget> ColorTargets;
-    DepthTarget        DepthTarget;
-    RenderPassLayout   Layout;
+    Vec4f              dimensions;
+    Array<ColorTarget> color_targets;
+    DepthTarget        depth_target;
+    RenderPassLayout   layout;
 };
 
 struct RenderPass
 {
-    Vec4f              Dimensions;
-    DepthTarget        DepthTarget;
-    Array<ColorTarget> ColorTargets;
+    Vec4f              dimensions;
+    DepthTarget        depth_target;
+    Array<ColorTarget> color_targets;
 };
 
 enum CommandPoolCreateFlags : i32
@@ -1043,8 +1049,8 @@ struct ReadTextureDataDescription
 
 struct PhysicalDeviceFormatSpecs
 {
-    Format::Enum SwapchainFormat;
-    Format::Enum DepthBufferFormat;
+    Format::Enum swapchain_format;
+    Format::Enum depth_buffer_format;
 };
 
 struct GPUDevice
@@ -1063,11 +1069,11 @@ struct RenderSurface
     u32             max_draw_count = 0;
     bool            is_swapchain = false;
 
-    String8               debug_name;
-    String8               variant_name; // Shader variant to use when rendering to this surface
-    u32                   width;
-    u32                   height;
-    Handle<CommandBuffer> cmd_buffers[3];
+    String8 debug_name;
+    // Shader variant to use when rendering to this surface
+    String8 variant_name;
+    u32     width;
+    u32     height;
 
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
     Handle<RenderPass> render_pass;
@@ -1075,6 +1081,8 @@ struct RenderSurface
 
     Handle<Texture>        color_pass;
     Handle<Texture>        depth_pass;
+    // Only the main surface has one, when MSAA is on
+    Handle<Texture>        multisampled_color;
     // Sampler to use for sampling color and depth textures
     Handle<TextureSampler> texture_sampler;
     Handle<Buffer>         global_ubo;
@@ -1117,7 +1125,106 @@ struct BindGroup
     u32 set_index;
 };
 
+struct PipelineBinding
+{
+    u32                binding;
+    ResourceType::Enum type;
+    // Array size
+    u32                count = 1;
+    // ShaderStageFlags
+    u64                stages = SHADER_STAGE_FLAGS_ALL;
+};
+
+struct PipelineSet
+{
+    const PipelineBinding* bindings;
+    u32                    binding_count;
+    // Written straight into the command buffer instead of a bound set; needs VK_KHR_push_descriptor
+    bool                   push_descriptors = false;
+    // A single array that shaders index into, such as all the textures
+    // Slots can be empty or written while the set is in use, and a set can be allocated with fewer than `count` slots
+    bool                   bindless = false;
+};
+
+struct PipelineShaderStage
+{
+    ShaderStageFlags stage;
+    // SPIR-V for Vulkan, DXBC for Direct3D 11, a metallib for Metal
+    const void*      code;
+    u64              code_size;
+    // Ignored on Direct3D 11, where the DXBC has only one function
+    const char*      entry_point = "main";
+};
+
+struct PipelineVertexAttribute
+{
+    // location in GLSL, attribute(n) in Metal, ATTRIBUTEn in HLSL
+    u32                  location;
+    // In bytes
+    u32                  offset;
+    ShaderDataType::Enum format;
+};
+
+struct PipelineDescription
+{
+    const char*                debug_name;
+    const PipelineShaderStage* stages;
+    u32                        stage_count;
+
+    // 0 if the vertex shader fetches its own vertices (vertex pulling), like the 3D shaders do
+    u32                            vertex_stride;
+    const PipelineVertexAttribute* vertex_attributes;
+    u32                            vertex_attribute_count;
+
+    PolygonMode::Enum   polygon_mode = PolygonMode::Fill;
+    CullModeFlags::Enum cull_mode = CullModeFlags::None;
+    // Vulkan only; lines stay 1 pixel wide if the GPU doesn't have wideLines
+    f32                 line_width = 1.0f;
+
+    // Vulkan only; CompareOp::Never turns depth testing off
+    CompareOp::Enum depth_test = CompareOp::Never;
+    bool            depth_write = false;
+    bool            blend = false;
+    BlendState      blend_state = {};
+
+    // Format::Count means no attachment
+    Format::Enum color_format = Format::Count;
+    Format::Enum depth_format = Format::Count;
+    // 1, 2, 4 or 8; more than 1 is Vulkan only
+    u32          sample_count = 1;
+
+    // Direct3D 11 and Metal only use one set, with the binding as the register or index
+    const PipelineSet* sets;
+    u32                set_count;
+    // push_constant block in GLSL, register b0 in HLSL, buffer(1) in Metal
+    u32                push_constant_size;
+    u64                push_constant_stages = SHADER_STAGE_FLAGS_ALL;
+};
+
+struct Pipeline
+{
+    u32 set_count;
+};
+
 } // namespace r
+
+struct Texture
+{
+    f32                        width;
+    f32                        height;
+    u8                         channels;
+    r::Format::Enum            format;
+    r::TextureSampleCountFlags sample_count;
+    // TextureUsageFlags
+    u64                        usage;
+
+    char debug_name[255];
+};
+
+struct TextureSampler
+{
+    r::TextureSamplerDescription description;
+};
 
 } // namespace kraft
 
