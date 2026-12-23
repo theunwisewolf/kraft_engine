@@ -68,6 +68,7 @@ set includes=^
 set defines=^
  /DKRAFT_STATIC^
  /DKRAFT_GUI_APP^
+ /DKRAFT_RENDER2D^
  /DVK_NO_PROTOTYPES^
  /DIMGUI_IMPL_VULKAN_USE_VOLK^
  /DIMGUI_DEFINE_MATH_OPERATORS^
@@ -101,7 +102,7 @@ for /f "tokens=2 delims=." %%a in ("%time%") do set t_build_start_cs=%%a
 set shader_compiler=%out_dir%\shader_compiler.exe
 if not exist "%app_dir%\res\shaders\" goto :no_shaders
 call :timer_start
-echo [1/4] Compiling %app_name% shaders...
+echo [1/5] Compiling %app_name% shaders...
 if exist "%shader_compiler%" goto :have_shader_compiler
 call "%root%tools\shader_compiler\Build.bat" %build_type%
 if %ERRORLEVEL% neq 0 goto :error
@@ -111,24 +112,46 @@ if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "shaders"
 goto :shaders_done
 :no_shaders
-echo [1/4] No shaders in %app_name%\res\shaders
+echo [1/5] No shaders in %app_name%\res\shaders
 :shaders_done
+
+:: ---- render2d's shaders ----
+:: render2d, kraft's 2D renderer, is compiled into kraft.cpp (KRAFT_RENDER2D), and takes its shaders in with #embed from %out_dir%\render2d
+:: glslc comes with the Vulkan SDK; fxc comes with the Windows SDK, which vcvars puts on PATH
+call :timer_start
+echo [2/5] Compiling render2d shaders...
+set "render2d_shaders=%out_dir%\render2d\shaders"
+if not exist "%render2d_shaders%" mkdir "%render2d_shaders%"
+set "fxc=fxc"
+where fxc >nul 2>&1
+if %ERRORLEVEL% neq 0 call :find_fxc
+"%VULKAN_SDK%\Bin\glslc.exe" "%kraft_src%\render2d\shaders\quad.vert" -o "%render2d_shaders%\quad.vert.spv"
+if %ERRORLEVEL% neq 0 goto :error
+"%VULKAN_SDK%\Bin\glslc.exe" "%kraft_src%\render2d\shaders\quad.frag" -o "%render2d_shaders%\quad.frag.spv"
+if %ERRORLEVEL% neq 0 goto :error
+"%fxc%" /nologo /O3 /T vs_4_0 /E VertexMain /Fo "%render2d_shaders%\quad_vs.dxbc" "%kraft_src%\render2d\shaders\quad.hlsl" >nul
+if %ERRORLEVEL% neq 0 goto :error
+"%fxc%" /nologo /O3 /T ps_4_0 /E PixelMain /Fo "%render2d_shaders%\quad_ps.dxbc" "%kraft_src%\render2d\shaders\quad.hlsl" >nul
+if %ERRORLEVEL% neq 0 goto :error
+"%fxc%" /nologo /O3 /T ps_4_0 /E CoveragePixelMain /Fo "%render2d_shaders%\quad_coverage_ps.dxbc" "%kraft_src%\render2d\shaders\quad.hlsl" >nul
+if %ERRORLEVEL% neq 0 goto :error
+call :timer_end "render2d shaders"
 
 :: ---- Compile ----
 call :timer_start
-echo [2/4] Compiling kraft.cpp...
-%cc% %common_flags% /c "%kraft_src%\kraft.cpp" /Fo"%out_dir%\kraft.obj" /Fd"%out_dir%\kraft.pdb"
+echo [3/5] Compiling kraft.cpp...
+%cc% %common_flags% "/clang:--embed-dir=%out_dir%\render2d" /c "%kraft_src%\kraft.cpp" /Fo"%out_dir%\kraft.obj" /Fd"%out_dir%\kraft.pdb"
 if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "kraft.cpp"
 
 call :timer_start
-echo [3/4] Compiling %app_name%/src/main.cpp...
+echo [4/5] Compiling %app_name%/src/main.cpp...
 %cc% %common_flags% /I"%app_dir%\src" /c "%app_dir%\src\main.cpp" /Fo"%out_dir%\%app_name%.obj" /Fd"%out_dir%\%app_name%.pdb"
 if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "%app_name%/src/main.cpp"
 
 call :timer_start
-echo [4/4] Compiling ufbx.c...
+echo [5/5] Compiling ufbx.c...
 %cc% %arch% /c /I"%kraft_vendor%\ufbx\include\ufbx" "%kraft_vendor%\ufbx\src\ufbx.c" /Fo"%out_dir%\ufbx.obj"
 if %ERRORLEVEL% neq 0 goto :error
 call :timer_end "ufbx.c"
@@ -152,7 +175,8 @@ if /I "%build_type%"=="Release" (
 :: CRT import libs (msvcrt[d].lib, ucrt[d].lib, vcruntime[d].lib) are
 :: auto-defaulted by clang-cl from /MD or /MDd. Listing them explicitly here
 :: would conflict with the debug variants in /MDd builds.
-set system_libs=user32.lib gdi32.lib shell32.lib kernel32.lib ole32.lib
+:: d3d11 and dxgi are for render2d's Direct3D 11 backend
+set system_libs=user32.lib gdi32.lib shell32.lib kernel32.lib ole32.lib d3d11.lib dxgi.lib
 
 lld-link /OUT:"%out_dir%\%app_name%.exe"^
  "%out_dir%\%app_name%.obj"^
@@ -191,6 +215,15 @@ exit /b 1
 echo.
 echo Build FAILED.
 exit /b 1
+
+:find_fxc
+:: The newest Windows SDK's fxc, for when vcvars didn't run because clang-cl was already on PATH
+pushd "%ProgramFiles(x86)%\Windows Kits\10\bin"
+for /f "delims=" %%v in ('dir /b /ad /o-n 10.* 2^>nul') do (
+    if "!fxc!"=="fxc" if exist "%%v\x64\fxc.exe" set "fxc=!CD!\%%v\x64\fxc.exe"
+)
+popd
+exit /b
 
 :timer_start
 set /a t_start=%time:~0,2%*3600+1%time:~3,2%*60+1%time:~6,2%-366
