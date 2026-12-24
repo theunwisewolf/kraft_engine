@@ -94,8 +94,8 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
     MemZero(material_buf, material_system_state->material_buffer_size);
 
     // Copy over the material properties from the material data
-    for (auto it = shader->UniformCacheMapping.begin(); it != shader->UniformCacheMapping.end(); it++) {
-        ShaderUniform* uniform = &shader->UniformCache[it->second];
+    for (auto it = shader->uniform_cache_mapping.begin(); it != shader->uniform_cache_mapping.end(); it++) {
+        ShaderUniform* uniform = &shader->uniform_cache[it->second];
         if (uniform->Scope != r::ShaderUniformScope::Instance) {
             continue;
         }
@@ -129,8 +129,8 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
     // Warn about .kmt properties that don't match any shader uniform
     for (auto it = data.properties.begin(); it != data.properties.end(); it++) {
         u64 property_key = it->first;
-        auto uniform_it = shader->UniformCacheMapping.find(property_key);
-        if (uniform_it == shader->UniformCacheMapping.end()) {
+        auto uniform_it = shader->uniform_cache_mapping.find(property_key);
+        if (uniform_it == shader->uniform_cache_mapping.end()) {
             KWARN("[CreateMaterialWithData]: Material '%S' contains property with hash %lld that doesn't match any shader uniform (typo in .kmt?)", data.name, property_key);
         }
     }
@@ -138,8 +138,8 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
     // Validate that material data fits within MaterialBufferSize
     {
         u32 max_offset = 0;
-        for (auto it = shader->UniformCacheMapping.begin(); it != shader->UniformCacheMapping.end(); it++) {
-            ShaderUniform* uniform = &shader->UniformCache[it->second];
+        for (auto it = shader->uniform_cache_mapping.begin(); it != shader->uniform_cache_mapping.end(); it++) {
+            ShaderUniform* uniform = &shader->uniform_cache[it->second];
             if (uniform->Scope != r::ShaderUniformScope::Instance)
                 continue;
 
@@ -213,8 +213,8 @@ bool MaterialSystem::SetTexture(Material* instance, String8 key, String8 texture
 bool MaterialSystem::SetTexture(Material* instance, String8 key, r::Handle<Texture> texture) {
     Shader* shader = instance->shader;
     u64 key_hash = FNV1AHashBytes(key);
-    auto it = shader->UniformCacheMapping.find(key_hash);
-    if (it == shader->UniformCacheMapping.end()) {
+    auto it = shader->uniform_cache_mapping.find(key_hash);
+    if (it == shader->uniform_cache_mapping.end()) {
         KERROR("[SetProperty]: Unknown property '%S' on material '%S'", key, instance->name);
         return false;
     }
@@ -572,8 +572,8 @@ static bool LoadMaterialFromFileInternal(ArenaAllocator* arena, String8 file_pat
     template <> bool MaterialSystem::SetProperty(Material* instance, String8 key, T value) {                                                                                                           \
         Shader* shader = instance->shader;                                                                                                                                                             \
         u64 key_hash = FNV1AHashBytes(key);                                                                                                                                                            \
-        auto it = shader->UniformCacheMapping.find(key_hash);                                                                                                                                          \
-        if (it == shader->UniformCacheMapping.end()) {                                                                                                                                                 \
+        auto it = shader->uniform_cache_mapping.find(key_hash);                                                                                                                                          \
+        if (it == shader->uniform_cache_mapping.end()) {                                                                                                                                                 \
             KERROR("[SetProperty]: Unknown property '%S' on material '%S'", key, instance->name);                                                                                                      \
             return false;                                                                                                                                                                              \
         }                                                                                                                                                                                              \

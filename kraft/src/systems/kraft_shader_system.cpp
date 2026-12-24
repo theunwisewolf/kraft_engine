@@ -37,9 +37,7 @@ void ShaderSystem::Shutdown() {
 
     // Pipelines have to be destroyed before the device, so unload every shader, even ones materials still use
     for (u32 i = 0; i < shader_system_state->max_shader_count; i++) {
-        if (shader_system_state->shaders[i].shader.RendererData) {
-            g_Renderer->DestroyRenderPipeline(&shader_system_state->shaders[i].shader);
-        }
+        g_Renderer->DestroyRenderPipeline(&shader_system_state->shaders[i].shader);
     }
 
     DestroyArena(shader_system_state->arena);
@@ -49,7 +47,7 @@ void ShaderSystem::Shutdown() {
 
 Shader* ShaderSystem::AcquireShader(String8 shader_path, bool auto_release) {
     for (i32 i = 0; i < shader_system_state->max_shader_count; i++) {
-        if (StringEqual(shader_system_state->shaders[i].shader.Path, shader_path)) {
+        if (StringEqual(shader_system_state->shaders[i].shader.path, shader_path)) {
             shader_system_state->shaders[i].ref_count++;
             return &shader_system_state->shaders[i].shader;
         }
@@ -69,14 +67,14 @@ Shader* ShaderSystem::AcquireShader(String8 shader_path, bool auto_release) {
     }
 
     ShaderReference* reference = &shader_system_state->shaders[free_index];
-    if (!shaderfx::LoadShaderFX(shader_system_state->arena, shader_path, &reference->shader.ShaderEffect)) {
+    if (!shaderfx::LoadShaderFX(shader_system_state->arena, shader_path, &reference->shader.effect)) {
         KWARN("[ShaderSystem::AcquireShader]: Failed to load %S", shader_path);
         return nullptr;
     }
 
     // shader_system_state->IndexMapping[shader_path] = FreeIndex;
-    reference->shader.ID = free_index; // Cache the index
-    reference->shader.Path = shader_path;
+    reference->shader.id = free_index; // Cache the index
+    reference->shader.path = shader_path;
     reference->ref_count = 1;
     reference->auto_release = auto_release;
 
@@ -96,30 +94,30 @@ static u32 AddUniform(Shader* shader, String8 name, u32 location, u32 offset, u3
     uniform.Scope = scope;
     uniform.DataType = data_type;
 
-    u32 index = (u32)shader->UniformCache.Size();
-    shader->UniformCacheMapping[FNV1AHashBytes(name)] = index;
-    shader->UniformCache.Push(uniform);
+    u32 index = (u32)shader->uniform_cache.Size();
+    shader->uniform_cache_mapping[FNV1AHashBytes(name)] = index;
+    shader->uniform_cache.Push(uniform);
 
     return index;
 }
 
 static void BuildUniformCache(Shader* shader) {
     u32 global_resource_bindings_count = 2; // TODO (amn): Don't hardcode
-    shader->UniformCacheMapping = FlatHashMap<u64, u32>();
-    shader->UniformCache = Array<ShaderUniform>();
+    shader->uniform_cache_mapping = FlatHashMap<u64, u32>();
+    shader->uniform_cache = Array<ShaderUniform>();
 
-    const shaderfx::ShaderEffect&      Effect = shader->ShaderEffect;
-    const shaderfx::VariantDefinition& variant0 = Effect.variants[0];
-    shader->UniformCache.Reserve(global_resource_bindings_count + (variant0.resources != nullptr ? variant0.resources->binding_count : 0) + variant0.contant_buffers->field_count);
+    const shaderfx::ShaderEffect&      effect = shader->effect;
+    const shaderfx::VariantDefinition& variant0 = effect.variants[0];
+    shader->uniform_cache.Reserve(global_resource_bindings_count + (variant0.resources != nullptr ? variant0.resources->binding_count : 0) + variant0.contant_buffers->field_count);
 
     // Collect global resources
-    for (int i = 0; i < Effect.global_resource_count; i++) {
-        const auto* resource_bindings = Effect.global_resources[i].bindings;
-        for (int j = 0; j < Effect.global_resources[i].binding_count; j++) {
+    for (int i = 0; i < effect.global_resource_count; i++) {
+        const auto* resource_bindings = effect.global_resources[i].bindings;
+        for (int j = 0; j < effect.global_resources[i].binding_count; j++) {
             const auto& binding = resource_bindings[j];
             if (binding.type == r::ResourceType::UniformBuffer) {
                 u32         cursor = 0;
-                const auto& buffer_definition = Effect.uniform_buffers[binding.parent_index];
+                const auto& buffer_definition = effect.uniform_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
                     cursor = math::AlignUp(cursor, r::ShaderDataType::GetAlignment(field.type));
@@ -128,7 +126,7 @@ static void BuildUniformCache(Shader* shader) {
                 }
             } else if (binding.type == r::ResourceType::StorageBuffer) {
                 u32         cursor = 0;
-                const auto& buffer_definition = Effect.storage_buffers[binding.parent_index];
+                const auto& buffer_definition = effect.storage_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
                     cursor = math::AlignUp(cursor, r::ShaderDataType::GetAlignment(field.type));
@@ -140,13 +138,13 @@ static void BuildUniformCache(Shader* shader) {
     }
 
     // Collect local resources
-    for (int i = 0; i < Effect.local_resource_count; i++) {
-        const auto& resource_bindings = Effect.local_resources[i].bindings;
-        for (int j = 0; j < Effect.local_resources[i].binding_count; j++) {
+    for (int i = 0; i < effect.local_resource_count; i++) {
+        const auto& resource_bindings = effect.local_resources[i].bindings;
+        for (int j = 0; j < effect.local_resources[i].binding_count; j++) {
             const auto& binding = resource_bindings[j];
             if (binding.type == r::ResourceType::UniformBuffer) {
                 u32         cursor = 0;
-                const auto& buffer_definition = Effect.uniform_buffers[binding.parent_index];
+                const auto& buffer_definition = effect.uniform_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
                     cursor = math::AlignUp(cursor, r::ShaderDataType::GetAlignment(field.type));
@@ -155,7 +153,7 @@ static void BuildUniformCache(Shader* shader) {
                 }
             } else if (binding.type == r::ResourceType::StorageBuffer) {
                 u32         cursor = 0;
-                const auto& buffer_definition = Effect.storage_buffers[binding.parent_index];
+                const auto& buffer_definition = effect.storage_buffers[binding.parent_index];
                 for (int field_idx = 0; field_idx < buffer_definition.field_count; field_idx++) {
                     const auto& field = buffer_definition.fields[field_idx];
                     cursor = math::AlignUp(cursor, r::ShaderDataType::GetAlignment(field.type));
@@ -180,11 +178,11 @@ bool ShaderSystem::ReloadShader(Shader* shader) {
     if (!shader)
         return false;
 
-    KINFO("[ShaderSystem::ReloadShader]: Reloading shader '%S'", shader->Path);
+    KINFO("[ShaderSystem::ReloadShader]: Reloading shader '%S'", shader->path);
 
     g_Renderer->DestroyRenderPipeline(shader);
-    if (!shaderfx::LoadShaderFX(shader_system_state->arena, shader->Path, &shader->ShaderEffect)) {
-        KERROR("[ShaderSystem::ReloadShader]: Failed to reload %S", shader->Path);
+    if (!shaderfx::LoadShaderFX(shader_system_state->arena, shader->path, &shader->effect)) {
+        KERROR("[ShaderSystem::ReloadShader]: Failed to reload %S", shader->path);
         return false;
     }
 
@@ -193,7 +191,7 @@ bool ShaderSystem::ReloadShader(Shader* shader) {
 
     g_Renderer->CreateRenderPipeline(shader);
 
-    KSUCCESS("[ShaderSystem::ReloadShader]: Successfully reloaded '%S'", shader->Path);
+    KSUCCESS("[ShaderSystem::ReloadShader]: Successfully reloaded '%S'", shader->path);
     return true;
 }
 
@@ -235,7 +233,7 @@ static void RecompileShaderFile(String8 file_path) {
     String8 clean_path = fs::CleanPath(scratch.arena, file_path);
     for (u32 i = 0; i < shader_system_state->max_shader_count; i++) {
         ShaderReference* ref = &shader_system_state->shaders[i];
-        if (ref->ref_count > 0 && StringEndsWith(ref->shader.ShaderEffect.resource_path, clean_path)) {
+        if (ref->ref_count > 0 && StringEndsWith(ref->shader.effect.resource_path, clean_path)) {
             ShaderSystem::ReloadShader(&ref->shader);
         }
     }
@@ -298,7 +296,7 @@ static void ReleaseShaderInternal(u32 index) {
 
 bool ShaderSystem::ReleaseShader(Shader* shader) {
     for (i32 i = 0; i < shader_system_state->max_shader_count; i++) {
-        if (StringEqual(shader_system_state->shaders[i].shader.Path, shader->Path)) {
+        if (StringEqual(shader_system_state->shaders[i].shader.path, shader->path)) {
             if (i == 0) {
                 KWARN("[ShaderSystem::ReleaseShader]: Default shader cannot be released");
                 return false;
@@ -326,7 +324,7 @@ void ShaderSystem::SetActiveVariant(String8 variant_name) {
 }
 
 i32 ShaderSystem::FindVariantIndex(const Shader* shader, String8 variant_name) {
-    const shaderfx::ShaderEffect& effect = shader->ShaderEffect;
+    const shaderfx::ShaderEffect& effect = shader->effect;
     for (u32 i = 0; i < effect.variant_count; i++) {
         if (StringEqual(effect.variants[i].name, variant_name)) {
             return (i32)i;
@@ -350,13 +348,13 @@ Shader* ShaderSystem::Bind(Shader* shader) {
     }
 
     // It has no pipelines if reloading it failed
-    if (variant_index >= shader->PipelineCount) {
+    if (variant_index >= shader->pipeline_count) {
         return nullptr;
     }
 
     g_Renderer->UseShader(shader, variant_index);
 
-    shader_system_state->current_shader_id = shader->ID;
+    shader_system_state->current_shader_id = shader->id;
     shader_system_state->current_shader = shader;
 
     return shader;
@@ -377,19 +375,19 @@ void ShaderSystem::Unbind() {
 }
 
 bool ShaderSystem::GetUniform(const Shader* shader, String8 name, ShaderUniform* uniform) {
-    auto it = shader->UniformCacheMapping.find(FNV1AHashBytes(name));
-    if (it == shader->UniformCacheMapping.end())
+    auto it = shader->uniform_cache_mapping.find(FNV1AHashBytes(name));
+    if (it == shader->uniform_cache_mapping.end())
         return false;
 
     return GetUniformByIndex(shader, it->second, uniform);
 }
 
 bool ShaderSystem::GetUniformByIndex(const Shader* shader, u32 index, ShaderUniform* uniform) {
-    KASSERT(index < shader->UniformCache.Length);
-    if (index >= shader->UniformCache.Length)
+    KASSERT(index < shader->uniform_cache.Length);
+    if (index >= shader->uniform_cache.Length)
         return false;
 
-    *uniform = shader->UniformCache[index];
+    *uniform = shader->uniform_cache[index];
     return true;
 }
 
@@ -407,9 +405,9 @@ bool ShaderSystem::SetUniform(String8 name, void* value, bool invalidate) {
         return false;
     }
 
-    auto it = shader_system_state->current_shader->UniformCacheMapping.find(FNV1AHashBytes(name));
-    if (it == shader_system_state->current_shader->UniformCacheMapping.end()) {
-        KWARN("[SetUniform]: Unknown uniform '%S' on shader '%S'", name, shader_system_state->current_shader->Path);
+    auto it = shader_system_state->current_shader->uniform_cache_mapping.find(FNV1AHashBytes(name));
+    if (it == shader_system_state->current_shader->uniform_cache_mapping.end()) {
+        KWARN("[SetUniform]: Unknown uniform '%S' on shader '%S'", name, shader_system_state->current_shader->path);
         return false;
     }
 
@@ -417,7 +415,7 @@ bool ShaderSystem::SetUniform(String8 name, void* value, bool invalidate) {
 }
 
 bool ShaderSystem::SetUniformByIndex(u32 index, void* value, bool invalidate) {
-    KASSERT(index < shader_system_state->current_shader->UniformCache.Length);
+    KASSERT(index < shader_system_state->current_shader->uniform_cache.Length);
 
     return true;
 }

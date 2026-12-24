@@ -83,7 +83,7 @@ bool World::IsValidEntity(EntityHandleT handle) const {
 }
 
 void World::Render() {
-    g_Renderer->Camera = &this->Camera;
+    g_Renderer->camera = &this->Camera;
     // kraft::r::Renderer->CurrentWorld = this;
 
     auto Group = Registry.group<MeshComponent, TransformComponent>();

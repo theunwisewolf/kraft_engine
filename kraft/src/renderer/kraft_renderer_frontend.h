@@ -139,13 +139,12 @@ struct RendererStats
 
 struct RendererFrontend
 {
-    struct RendererOptions* Settings;
-    kraft::Camera*          Camera = nullptr;
-    RendererStats           Stats;
-    u64                     StatsFrameCounter = 0;
+    RendererOptions* settings;
+    Camera*          camera = nullptr;
+    RendererStats    stats;
+    u64              stats_frame_counter = 0;
 
     void Init();
-    void DrawSingle(Shader* shader, GlobalShaderData* global_ubo, u32 geometry_id);
     // Starts a frame, and uploads the materials and textures that changed
     // Returns false if there's nothing to draw into, such as when the window is minimized; skip the frame then
     bool PrepareFrame();
@@ -166,7 +165,6 @@ struct RendererFrontend
     void CreateRenderPipeline(Shader* shader);
     void DestroyRenderPipeline(Shader* shader);
     void UseShader(const Shader* shader, u32 variant_index = 0);
-    void ApplyGlobalShaderProperties(Shader* shader, Handle<Buffer> ubo_buffer, Handle<Buffer> materials_buffer);
     void ApplyLocalShaderProperties(Shader* shader, void* data);
     void DrawGeometry(const GeometryDrawData& draw_data, Handle<Buffer> index_buffer);
     bool CreateGeometry(Geometry* geometry, u32 vertex_count, const void* vertices, u32 vertex_size, u32 index_count, const void* indices, const u32 index_size);
@@ -180,8 +178,6 @@ struct RendererFrontend
     // Call each frame for geometry that changes every frame (text, particles, UI).
     // vertex_stride: sizeof your vertex type (used for VertexOffset calculation and alignment).
     DynamicGeometryAllocation AllocateDynamicGeometry(u32 vertex_count, u32 vertex_stride, u32 index_count);
-
-    void CmdSetCustomBuffer(Shader* shader, Handle<Buffer> buffer, u32 set_idx, u32 binding_idx);
 
     // Debug primitives
     Geometry* CreatePlaneGeometry(f32 uv_scale = 1.0f);

@@ -592,7 +592,7 @@ void Render() {
     // EditorState::Ptr->CurrentWorld->Render();
     // kraft::g_Renderer->EndRenderSurface(EditorState::Ptr->ObjectPickingRenderSurface);
 
-    // kraft::g_Renderer->Camera = &EditorState::Ptr->CurrentWorld->Camera;
+    // kraft::g_Renderer->camera = &EditorState::Ptr->CurrentWorld->Camera;
     // auto Group = EditorState::Ptr->CurrentWorld->GetRegistry().group<kraft::MeshComponent, kraft::TransformComponent>();
     // for (auto EntityHandle : Group)
     // {

@@ -483,7 +483,7 @@ void PipelineDebugger()
     auto&                          Mesh = SelectedEntity.GetComponent<kraft::MeshComponent>();
     kraft::Material*               MaterialInstance = Mesh.MaterialInstance;
     kraft::Shader*                 ShaderInstance = MaterialInstance->Shader;
-    kraft::shaderfx::ShaderEffect& Effect = ShaderInstance->ShaderEffect;
+    kraft::shaderfx::ShaderEffect& Effect = ShaderInstance->effect;
     bool                           Recreate = false;
 
     ImGui::Begin("Pipeline Debugger", 0, ImGuiWindowFlags_NoFocusOnAppearing);
@@ -838,8 +838,8 @@ void MaterialEditor()
 
     kraft::MeshComponent&               Mesh = SelectedEntity.GetComponent<kraft::MeshComponent>();
     kraft::Material*                    Material = Mesh.MaterialInstance;
-    kraft::HashMap<kraft::String, u32>& ShaderUniformMapping = Material->Shader->UniformCacheMapping;
-    kraft::Array<kraft::ShaderUniform>& ShaderUniforms = Material->Shader->UniformCache;
+    kraft::HashMap<kraft::String, u32>& ShaderUniformMapping = Material->Shader->uniform_cache_mapping;
+    kraft::Array<kraft::ShaderUniform>& ShaderUniforms = Material->Shader->uniform_cache;
     static auto                         last_texture = kraft::r::Handle<kraft::Texture>::Invalid();
     static ImTextureID                  last_texture_id = nullptr;
 

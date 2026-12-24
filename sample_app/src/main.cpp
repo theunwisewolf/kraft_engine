@@ -252,7 +252,7 @@ int main(int argc, char** argv) {
             f32 final_angle = angle;
 
             Camera* camera = debug_camera.Update((f32)delta_time, (float)window->Width / (float)window->Height);
-            g_Renderer->Camera = camera;
+            g_Renderer->camera = camera;
 
             // Off-screen shadow pass (render from the sun's perspective)
             Vec3f sun_position = -sun_direction * sun_distance;

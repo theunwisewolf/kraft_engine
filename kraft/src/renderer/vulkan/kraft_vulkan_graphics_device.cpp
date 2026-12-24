@@ -424,6 +424,13 @@ static void VulkanGraphicsSetBindGroup(Handle<BindGroup> handle) {
     vkCmdBindDescriptorSets(g_vulkan_drawing.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, g_vulkan_drawing.pipeline_layout, bind_group->set_index, 1, &bind_group->set, 0, nullptr);
 }
 
+static void VulkanGraphicsSetBindings(u32 set_index, const BindGroupEntry* entries, u32 entry_count) {
+    VkWriteDescriptorSet writes[KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES];
+    VulkanDescriptorInfo infos[KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES];
+    VulkanDescriptorWrites(VK_NULL_HANDLE, entries, entry_count, writes, infos);
+    vkCmdPushDescriptorSetKHR(g_vulkan_drawing.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, g_vulkan_drawing.pipeline_layout, set_index, entry_count, writes);
+}
+
 static void VulkanGraphicsSetScissor(PixelRect rect) {
     VkRect2D scissor = {{rect.x, rect.y}, {(u32)rect.width, (u32)rect.height}};
     vkCmdSetScissor(g_vulkan_drawing.command_buffer, 0, 1, &scissor);
@@ -475,6 +482,7 @@ GraphicsDevice g_vulkan_graphics_device = {
     .SetVertexBuffer = VulkanGraphicsSetVertexBuffer,
     .SetIndexBuffer = VulkanGraphicsSetIndexBuffer,
     .SetBindGroup = VulkanGraphicsSetBindGroup,
+    .SetBindings = VulkanGraphicsSetBindings,
     .SetScissor = VulkanGraphicsSetScissor,
     .Draw = VulkanGraphicsDraw,
     .DrawIndexed = VulkanGraphicsDrawIndexed,

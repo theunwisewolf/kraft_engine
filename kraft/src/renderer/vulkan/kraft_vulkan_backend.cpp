@@ -8,28 +8,7 @@
 #include <kraft_includes.h>
 #include <kraft_types.h>
 
-#define KRAFT_VULKAN_MAX_BINDINGS 32
-#define KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS 3
-#define KRAFT_VULKAN_NUM_CUSTOM_DESCRIPTOR_SETS 4
-#define KRAFT_VULKAN_MAX_DESCRIPTOR_SETS_PER_SHADER KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS + KRAFT_VULKAN_NUM_CUSTOM_DESCRIPTOR_SETS
-
-// We use the first 4-bits of the texture id to figure out the sampler index
-// So the max samplers allowed are 2^4
-#define KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED 16
-
 namespace kraft::r {
-
-struct VulkanDescriptorState
-{
-    u8 generations[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
-};
-
-struct VulkanMaterialData
-{
-    u64                   instance_ubo_offset;
-    VkDescriptorSet       local_descriptor_sets[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
-    VulkanDescriptorState descriptor_states[KRAFT_VULKAN_MAX_BINDINGS];
-};
 
 struct VulkanContext
 {
@@ -42,30 +21,6 @@ struct VulkanContext
     VkFramebuffer     framebuffers[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
     Handle<Texture>   framebuffers_depth;
 #endif
-
-    ArenaAllocator* arena;
-
-    // Global Data
-    VkDescriptorPool global_descriptor_pool;
-
-    // Every 3D pipeline starts with these sets
-    // 0: global shader data, samplers and materials, pushed while drawing
-    // 1: unused
-    // 2: all textures (bindless)
-    PipelineBinding        global_bindings[5];
-    PipelineSet            global_sets[KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS];
-    VkDescriptorSetLayout  descriptor_set_layouts[KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS];
-    VkDescriptorSet        global_textures_descriptor_set;
-    u8                     descriptor_set_layouts_count = 0;
-    Handle<TextureSampler> default_texture_sampler;
-};
-
-struct VulkanShader
-{
-    // Every variant's layout is compatible, so this works for binding sets with any of them
-    VkPipelineLayout pipeline_layout;
-    // Only the shader's own sets, not the global ones
-    VkDescriptorSet  descriptor_sets[KRAFT_VULKAN_NUM_CUSTOM_DESCRIPTOR_SETS];
 };
 
 static VulkanContext g_context = {};
@@ -301,7 +256,6 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     features12.descriptorIndexing = true;
     features12.shaderSampledImageArrayNonUniformIndexing = true;
     features12.descriptorBindingSampledImageUpdateAfterBind = true;
-    features12.descriptorBindingVariableDescriptorCount = true;
     features12.descriptorBindingPartiallyBound = true;
     features12.runtimeDescriptorArray = true;
     features12.scalarBlockLayout = true;
@@ -410,78 +364,6 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     VulkanCreateRenderPass(&g_context, {0.10f, 0.10f, 0.10f, 1.0f}, {}, 1.0f, 0, &g_context.main_render_pass, true, "MainRenderPass");
 #endif
 
-    g_context.default_texture_sampler = ResourceManager->CreateTextureSampler({});
-    KASSERT(g_context.default_texture_sampler.IsInvalid() == false);
-
-    // Global Descriptor Sets
-    {
-        // First, we create our descriptor pool
-        // The bindless set alone needs KRAFT_RENDERER__MAX_GLOBAL_TEXTURES
-        const u32            global_pool_size = 128 * KRAFT_RENDERER_MAX_FRAMES_IN_FLIGHT;
-        VkDescriptorPoolSize pool_sizes[] = {
-            {VK_DESCRIPTOR_TYPE_SAMPLER, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, global_pool_size + KRAFT_RENDERER__MAX_GLOBAL_TEXTURES},
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, global_pool_size},
-            {VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT, global_pool_size},
-        };
-
-        VkDescriptorPoolCreateInfo descriptor_pool_create_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        descriptor_pool_create_info.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
-        descriptor_pool_create_info.poolSizeCount = sizeof(pool_sizes) / sizeof(pool_sizes[0]);
-        descriptor_pool_create_info.pPoolSizes = &pool_sizes[0];
-        descriptor_pool_create_info.maxSets = global_pool_size * sizeof(pool_sizes) / sizeof(pool_sizes[0]);
-
-        vkCreateDescriptorPool(g_vulkan_device.logical_device.handle, &descriptor_pool_create_info, g_vulkan_device.allocation_callbacks, &g_context.global_descriptor_pool);
-
-        u32 max_sampler_count = KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED;
-        if (g_vulkan_device.physical_device.properties.limits.maxSamplerAllocationCount < KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED) {
-            max_sampler_count = g_vulkan_device.physical_device.properties.limits.maxSamplerAllocationCount;
-            KWARN(
-                "Renderer::Init: The device does not support the expected sampler allocation limit of %d (Only %d sampler allocations are supported)",
-                KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED,
-                max_sampler_count
-            );
-        }
-
-        // Set 0: global shader data, samplers and materials
-        g_context.global_bindings[0] = {.binding = 0, .type = ResourceType::UniformBuffer, .count = 1, .stages = SHADER_STAGE_FLAGS_ALL};
-        g_context.global_bindings[1] = {.binding = 1, .type = ResourceType::Sampler, .count = max_sampler_count, .stages = SHADER_STAGE_FLAGS_ALL};
-        g_context.global_bindings[2] = {.binding = 2, .type = ResourceType::StorageBuffer, .count = 1, .stages = SHADER_STAGE_FLAGS_ALL};
-        g_context.global_sets[0] = {.bindings = &g_context.global_bindings[0], .binding_count = 3, .push_descriptors = true};
-
-        // Set 1: unused
-        g_context.global_bindings[3] = {.binding = 0, .type = ResourceType::StorageBuffer, .count = 1, .stages = SHADER_STAGE_FLAGS_ALL};
-        g_context.global_sets[1] = {.bindings = &g_context.global_bindings[3], .binding_count = 1};
-
-        // Set 2: all textures
-        g_context.global_bindings[4] = {.binding = 0, .type = ResourceType::Texture, .count = KRAFT_RENDERER__MAX_GLOBAL_TEXTURES, .stages = SHADER_STAGE_FLAGS_FRAGMENT};
-        g_context.global_sets[2] = {.bindings = &g_context.global_bindings[4], .binding_count = 1, .bindless = true};
-
-        for (u32 i = 0; i < KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS; i++) {
-            g_context.descriptor_set_layouts[g_context.descriptor_set_layouts_count++] = VulkanCreateDescriptorSetLayout(g_context.global_sets[i]);
-        }
-
-        u32                                                texture_count = KRAFT_RENDERER__MAX_GLOBAL_TEXTURES;
-        VkDescriptorSetVariableDescriptorCountAllocateInfo set_allocate_count_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO};
-        set_allocate_count_info.descriptorSetCount = 1;
-        set_allocate_count_info.pDescriptorCounts = &texture_count;
-
-        VkDescriptorSetAllocateInfo set_allocate_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        set_allocate_info.pNext = &set_allocate_count_info;
-        set_allocate_info.descriptorPool = g_context.global_descriptor_pool;
-        set_allocate_info.descriptorSetCount = 1;
-        set_allocate_info.pSetLayouts = &g_context.descriptor_set_layouts[2];
-
-        KRAFT_VK_CHECK(vkAllocateDescriptorSets(g_vulkan_device.logical_device.handle, &set_allocate_info, &g_context.global_textures_descriptor_set));
-    }
-
     KSUCCESS("[VulkanRendererBackend::Init]: Backend init success!");
 
     return true;
@@ -489,12 +371,6 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
 
 bool VulkanRendererBackend::Shutdown() {
     vkDeviceWaitIdle(g_vulkan_device.logical_device.handle);
-
-    vkDestroyDescriptorPool(g_vulkan_device.logical_device.handle, g_context.global_descriptor_pool, g_vulkan_device.allocation_callbacks);
-
-    for (u32 i = 0; i < g_context.descriptor_set_layouts_count; i++) {
-        vkDestroyDescriptorSetLayout(g_vulkan_device.logical_device.handle, g_context.descriptor_set_layouts[i], g_vulkan_device.allocation_callbacks);
-    }
 
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
     DestroyFramebuffers();
@@ -552,231 +428,6 @@ bool VulkanRendererBackend::EndFrame(FrameCapture* capture) {
     }
 
     return submitted;
-}
-
-void VulkanRendererBackend::CreateRenderPipeline(Shader* shader) {
-    TempArena                        scratch = ScratchBegin(0, 0);
-    const shaderfx::ShaderEffect&    effect = shader->ShaderEffect;
-    const PhysicalDeviceFormatSpecs& format_specs = ResourceManager->GetPhysicalDeviceFormatSpecs();
-
-    // Group the bindings by set
-    shaderfx::ResourceBinding bindings_by_set[KRAFT_VULKAN_MAX_DESCRIPTOR_SETS_PER_SHADER][KRAFT_VULKAN_MAX_BINDINGS_PER_SET] = {};
-    u32                       max_set_number = 0;
-    for (u32 i = 0; i < effect.global_resource_count; i++) {
-        for (u32 j = 0; j < effect.global_resources[i].binding_count; j++) {
-            const shaderfx::ResourceBinding& binding = effect.global_resources[i].bindings[j];
-            bindings_by_set[binding.set][binding.binding] = binding;
-
-            max_set_number = binding.set > max_set_number ? binding.set : max_set_number;
-        }
-    }
-
-    for (u32 i = 0; i < effect.local_resource_count; i++) {
-        for (u32 j = 0; j < effect.local_resources[i].binding_count; j++) {
-            const shaderfx::ResourceBinding& binding = effect.local_resources[i].bindings[j];
-            bindings_by_set[binding.set][binding.binding] = binding;
-
-            max_set_number = binding.set > max_set_number ? binding.set : max_set_number;
-        }
-    }
-
-    KASSERT(max_set_number < KRAFT_VULKAN_MAX_DESCRIPTOR_SETS_PER_SHADER);
-
-    // Global sets come first
-    PipelineSet sets[KRAFT_VULKAN_MAX_DESCRIPTOR_SETS_PER_SHADER] = {};
-    u32         set_count = KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS;
-    for (u32 set = 0; set < KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS; set++) {
-        sets[set] = g_context.global_sets[set];
-    }
-
-    for (u32 set = KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS; set <= max_set_number; set++) {
-        PipelineBinding* bindings = ArenaPushArray(scratch.arena, PipelineBinding, KRAFT_VULKAN_MAX_BINDINGS_PER_SET);
-        u32              binding_count = 0;
-        for (u32 binding_index = 0; binding_index < KRAFT_VULKAN_MAX_BINDINGS_PER_SET; binding_index++) {
-            const shaderfx::ResourceBinding& binding = bindings_by_set[set][binding_index];
-            if (binding.set == set) {
-                bindings[binding_count++] = {.binding = binding.binding, .type = binding.type, .count = 1, .stages = (u64)binding.stage};
-            }
-        }
-
-        sets[set] = {.bindings = bindings, .binding_count = binding_count};
-        set_count = set + 1;
-    }
-
-    shader->PipelineCount = effect.variant_count;
-    shader->Pipelines = (Handle<Pipeline>*)Malloc(sizeof(Handle<Pipeline>) * effect.variant_count, MEMORY_TAG_RENDERER, true);
-    for (u32 v = 0; v < effect.variant_count; v++) {
-        const shaderfx::VariantDefinition&     variant = effect.variants[v];
-        const shaderfx::RenderStateDefinition* render_state = variant.render_state;
-
-        PipelineShaderStage* stages = ArenaPushArray(scratch.arena, PipelineShaderStage, variant.shader_stage_count);
-        for (u32 j = 0; j < variant.shader_stage_count; j++) {
-            const shaderfx::VariantDefinition::ShaderDefinition& shader_def = variant.shader_stages[j];
-            stages[j] = {.stage = shader_def.stage, .code = shader_def.code_fragment.code.ptr, .code_size = shader_def.code_fragment.code.count};
-        }
-
-        String8 debug_name = StringCat(scratch.arena, effect.name, String8Raw("_"));
-        debug_name = StringCat(scratch.arena, debug_name, variant.name);
-        debug_name = StringCat(scratch.arena, debug_name, String8Raw("Pipeline"));
-
-        // The vertex shader reads vertices from a storage buffer, so there's no vertex input
-        shader->Pipelines[v] = ResourceManager->CreatePipeline({
-            .debug_name = (const char*)debug_name.ptr,
-            .stages = stages,
-            .stage_count = variant.shader_stage_count,
-            .polygon_mode = render_state->polygon_mode,
-            .cull_mode = render_state->cull_mode,
-            .line_width = render_state->line_width,
-            .depth_test = render_state->z_test_op,
-            .depth_write = render_state->z_write_enable,
-            .blend = variant.has_color_output && render_state->blend_enable,
-            .blend_state = render_state->blend_mode,
-            .color_format = variant.has_color_output ? format_specs.swapchain_format : Format::Count,
-            .depth_format = variant.has_depth_output ? format_specs.depth_buffer_format : Format::Count,
-            .sample_count = variant.msaa_samples > 0 ? (u32)variant.msaa_samples : (u32)g_context.options->msaa_samples,
-            .sets = sets,
-            .set_count = set_count,
-            .push_constant_size = 128,
-            .push_constant_stages = SHADER_STAGE_FLAGS_ALL,
-        });
-        KASSERT(shader->Pipelines[v]);
-    }
-
-    // Every variant's set layouts are compatible, so use the first one's
-    VulkanShader*   internal_shader_data = (VulkanShader*)Malloc(sizeof(VulkanShader), MEMORY_TAG_RENDERER, true);
-    VulkanPipeline* first_pipeline = VulkanResourceManagerApi::GetPipeline(shader->Pipelines[0]);
-    internal_shader_data->pipeline_layout = first_pipeline->layout;
-    for (u32 set = KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS; set < set_count; set++) {
-        VkDescriptorSetAllocateInfo set_allocate_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-        set_allocate_info.descriptorPool = g_context.global_descriptor_pool;
-        set_allocate_info.descriptorSetCount = 1;
-        set_allocate_info.pSetLayouts = &first_pipeline->set_layouts[set];
-        vkAllocateDescriptorSets(g_vulkan_device.logical_device.handle, &set_allocate_info, &internal_shader_data->descriptor_sets[set - KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS]);
-    }
-
-    shader->RendererData = internal_shader_data;
-
-    ScratchEnd(scratch);
-}
-
-void VulkanRendererBackend::DestroyRenderPipeline(Shader* shader) {
-    if (shader->RendererData) {
-        // The descriptor sets stay allocated, since the global pool can't free them one at a time
-        for (u32 i = 0; i < shader->PipelineCount; i++) {
-            ResourceManager->DestroyPipeline(shader->Pipelines[i]);
-        }
-
-        Free(shader->Pipelines, sizeof(Handle<Pipeline>) * shader->PipelineCount, MEMORY_TAG_RENDERER);
-        Free(shader->RendererData, sizeof(VulkanShader), MEMORY_TAG_RENDERER);
-        shader->Pipelines = nullptr;
-        shader->PipelineCount = 0;
-        shader->RendererData = 0;
-    }
-}
-
-void VulkanRendererBackend::ApplyGlobalShaderProperties(Shader* shader, Handle<Buffer> ubo_buffer, Handle<Buffer> materials_buffer) {
-    VulkanShader* shader_data = (VulkanShader*)shader->RendererData;
-
-    VkBuffer               gpu_buffer = VulkanResourceManagerApi::GetBuffer(ubo_buffer)->handle;
-    VkDescriptorBufferInfo global_data_buffer_info = {};
-    global_data_buffer_info.buffer = gpu_buffer;
-    global_data_buffer_info.offset = 0;
-    global_data_buffer_info.range = VK_WHOLE_SIZE;
-
-    u32                  count = 0;
-    VkWriteDescriptorSet descriptor_write_info[3] = {};
-    descriptor_write_info[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    descriptor_write_info[0].descriptorCount = 1;
-    descriptor_write_info[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    descriptor_write_info[0].dstBinding = 0;
-    descriptor_write_info[0].dstArrayElement = 0;
-    descriptor_write_info[0].pBufferInfo = &global_data_buffer_info;
-    count++;
-
-    // Collect all active samplers into an array for binding
-    VkSampler active_samplers[KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED];
-    u32       sampler_count = VulkanResourceManagerApi::GetActiveSamplers(active_samplers, KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED);
-
-    VkDescriptorImageInfo sampler_image_infos[KRAFT_VULKAN_MAX_SAMPLERS_ALLOWED];
-    for (u32 i = 0; i < sampler_count; i++) {
-        sampler_image_infos[i].sampler = active_samplers[i];
-        sampler_image_infos[i].imageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        sampler_image_infos[i].imageView = VK_NULL_HANDLE;
-    }
-
-    descriptor_write_info[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-    descriptor_write_info[1].descriptorCount = sampler_count;
-    descriptor_write_info[1].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
-    descriptor_write_info[1].dstBinding = 1;
-    descriptor_write_info[1].dstArrayElement = 0;
-    descriptor_write_info[1].pImageInfo = sampler_image_infos;
-    count++;
-
-    VulkanBuffer*          materials_gpu_buffer = VulkanResourceManagerApi::GetBuffer(materials_buffer);
-    VkDescriptorBufferInfo materials_buffer_info = {};
-    if (materials_gpu_buffer) {
-        materials_buffer_info.buffer = materials_gpu_buffer->handle;
-        materials_buffer_info.range = VK_WHOLE_SIZE;
-
-        descriptor_write_info[2].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        descriptor_write_info[2].descriptorCount = 1;
-        descriptor_write_info[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-        descriptor_write_info[2].dstBinding = 2;
-        descriptor_write_info[2].dstArrayElement = 0;
-        descriptor_write_info[2].pBufferInfo = &materials_buffer_info;
-        count++;
-    }
-
-    vkCmdPushDescriptorSetKHR(g_vulkan_drawing.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shader_data->pipeline_layout, 0, count, &descriptor_write_info[0]);
-    vkCmdBindDescriptorSets(g_vulkan_drawing.command_buffer, VK_PIPELINE_BIND_POINT_GRAPHICS, shader_data->pipeline_layout, 2, 1, &g_context.global_textures_descriptor_set, 0, nullptr);
-}
-
-void VulkanRendererBackend::UpdateTextures(Handle<Texture>* textures, u64 texture_count) {
-    for (u32 i = 0; i < texture_count; i++) {
-        VulkanTexture*        texture = VulkanResourceManagerApi::GetTexture(textures[i]);
-        VkDescriptorImageInfo image_info = {};
-        image_info.imageView = texture->view;
-        image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-        VkWriteDescriptorSet write_descriptor_set = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-        write_descriptor_set.dstSet = g_context.global_textures_descriptor_set;
-        write_descriptor_set.dstBinding = 0;
-        write_descriptor_set.dstArrayElement = textures[i].GetIndex();
-        write_descriptor_set.descriptorCount = 1;
-        write_descriptor_set.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-        write_descriptor_set.pImageInfo = &image_info;
-
-        vkUpdateDescriptorSets(g_vulkan_device.logical_device.handle, 1, &write_descriptor_set, 0, nullptr);
-    }
-}
-
-void VulkanRendererBackend::CmdSetCustomBuffer(Shader* shader, Handle<Buffer> buffer, u32 set_idx, u32 binding_idx) {
-    VulkanShader* shader_data = (VulkanShader*)shader->RendererData;
-
-    VkBuffer               buffer_handle = VulkanResourceManagerApi::GetBuffer(buffer)->handle;
-    VkDescriptorBufferInfo info = {};
-    info.buffer = buffer_handle;
-    info.offset = 0;
-    info.range = VK_WHOLE_SIZE;
-
-    VkWriteDescriptorSet write_info = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write_info.descriptorCount = 1;
-    write_info.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    write_info.dstBinding = binding_idx;
-    write_info.pBufferInfo = &info;
-    write_info.dstSet = shader_data->descriptor_sets[set_idx - KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS];
-
-    vkUpdateDescriptorSets(g_vulkan_device.logical_device.handle, 1, &write_info, 0, 0);
-    vkCmdBindDescriptorSets(
-        g_vulkan_drawing.command_buffer,
-        VK_PIPELINE_BIND_POINT_GRAPHICS,
-        shader_data->pipeline_layout,
-        set_idx,
-        1,
-        &shader_data->descriptor_sets[set_idx - KRAFT_VULKAN_NUM_INBUILT_DESCRIPTOR_SETS],
-        0,
-        nullptr
-    );
 }
 
 } // namespace kraft::r

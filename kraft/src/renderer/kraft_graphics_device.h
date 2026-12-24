@@ -131,6 +131,10 @@ struct GraphicsDevice
     // Stays set until EndDrawing, even when the pipeline changes
     void (*SetIndexBuffer)(BufferView indices);
     void (*SetBindGroup)(Handle<BindGroup> bind_group);
+    // Sets what's in a set without making a bind group, for things that change every frame; Vulkan only
+    // The pipeline's PipelineSet needs push_descriptors; `entries` has to have everything its shaders use
+    // Stays set when the pipeline changes, as long as the new one has the same sets up to this one
+    void (*SetBindings)(u32 set_index, const BindGroupEntry* entries, u32 entry_count);
     // Limits drawing to a rect, which has to be inside the frame or texture and not empty
     void (*SetScissor)(PixelRect scissor);
     void (*Draw)(u32 vertex_count, u32 first_vertex);

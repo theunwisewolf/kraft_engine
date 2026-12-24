@@ -461,6 +461,7 @@ GraphicsDevice g_d3d11_graphics_device = {
     .SetVertexBuffer = D3d11GraphicsSetVertexBuffer,
     .SetIndexBuffer = D3d11GraphicsSetIndexBuffer,
     .SetBindGroup = D3d11GraphicsSetBindGroup,
+    .SetBindings = nullptr,
     .SetScissor = D3d11GraphicsSetScissor,
     .Draw = D3d11GraphicsDraw,
     .DrawIndexed = D3d11GraphicsDrawIndexed,

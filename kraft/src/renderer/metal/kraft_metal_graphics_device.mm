@@ -368,6 +368,7 @@ GraphicsDevice g_metal_graphics_device = {
     .SetVertexBuffer = MetalGraphicsSetVertexBuffer,
     .SetIndexBuffer = MetalGraphicsSetIndexBuffer,
     .SetBindGroup = MetalGraphicsSetBindGroup,
+    .SetBindings = nullptr,
     .SetScissor = MetalGraphicsSetScissor,
     .Draw = MetalGraphicsDraw,
     .DrawIndexed = MetalGraphicsDrawIndexed,

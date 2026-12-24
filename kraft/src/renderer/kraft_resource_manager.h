@@ -28,6 +28,7 @@ struct CommandBufferDescription;
 struct CommandPoolDescription;
 struct BindGroup;
 struct BindGroupDescription;
+struct BindGroupEntry;
 struct Pipeline;
 
 struct ResourceManager
@@ -57,7 +58,13 @@ struct ResourceManager
     void (*DestroyBindGroup)(Handle<BindGroup> handle) = 0;
     void (*DestroyPipeline)(Handle<Pipeline> handle) = 0;
 
+    // Points slots of a bindless group at other resources, or fills empty ones; Vulkan only
+    // Slots the GPU may be reading have to stay as they are
+    void (*UpdateBindGroup)(Handle<BindGroup> bind_group, const BindGroupEntry* entries, u32 entry_count) = 0;
+
     // Access apis
+    // Returns how many samplers there are, up to max_count, and fills out_samplers with them, ordered by index; Vulkan only
+    u32 (*GetTextureSamplers)(Handle<TextureSampler>* out_samplers, u32 max_count) = 0;
     u8* (*GetBufferData)(Handle<Buffer> buffer) = 0;
     u64 (*GetBufferDeviceAddress)(Handle<Buffer> buffer) = 0;
 

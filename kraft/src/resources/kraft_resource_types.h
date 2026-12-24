@@ -24,17 +24,15 @@ struct ShaderUniform
 
 struct Shader
 {
-    ResourceID             ID;
-    String8                Path;
-    shaderfx::ShaderEffect ShaderEffect;
-    Array<ShaderUniform>   UniformCache;
-    FlatHashMap<u64, u32>  UniformCacheMapping;
+    ResourceID             id;
+    String8                path;
+    shaderfx::ShaderEffect effect;
+    Array<ShaderUniform>   uniform_cache;
+    FlatHashMap<u64, u32>  uniform_cache_mapping;
 
-    // One per variant in ShaderEffect
-    r::Handle<r::Pipeline>* Pipelines;
-    u32                     PipelineCount;
-
-    void* RendererData;
+    // One per variant in effect; null if loading it again failed
+    r::Handle<r::Pipeline>* pipelines;
+    u32                     pipeline_count;
 };
 
 #define MATERIAL_PROPERTY_SET(Type)                                                                                                                                                                    \

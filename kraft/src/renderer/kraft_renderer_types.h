@@ -12,6 +12,15 @@
 // Frames the CPU can record ahead of the GPU; per-frame resources have this many copies
 #define KRAFT_RENDERER_MAX_FRAMES_IN_FLIGHT 3
 
+// Most sets a pipeline can have, and bindings each of them can have
+#define KRAFT_RENDERER_MAX_SETS 8
+#define KRAFT_RENDERER_MAX_BINDINGS_PER_SET 16
+// Most entries CreateBindGroup, UpdateBindGroup and SetBindings take at once; every slot of an array is an entry
+#define KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES 32
+
+// A material keeps a sampler's index in the top 4 bits of its texture id
+#define KRAFT_RENDERER_MAX_SAMPLERS 16
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 
@@ -202,14 +211,6 @@ struct RendererBackend
     // Draws the overlay, submits the frame and shows it
     // When capture isn't null, the frame is also read back into it; capture->pixels stays null when that fails
     bool (*EndFrame)(FrameCapture* capture);
-
-    // Shader
-    void (*ApplyGlobalShaderProperties)(Shader* shader, Handle<Buffer> ubo_buffer, Handle<Buffer> materials_buffer);
-    void (*CreateRenderPipeline)(Shader* shader);
-    void (*DestroyRenderPipeline)(Shader* shader);
-    void (*UpdateTextures)(Handle<Texture>* textures, u64 texture_count);
-
-    void (*CmdSetCustomBuffer)(Shader* shader, Handle<Buffer> buffer, u32 set_idx, u32 binding_idx);
 };
 
 struct Vertex2D
@@ -1085,7 +1086,8 @@ struct RenderSurface
     Handle<Texture>        multisampled_color;
     // Sampler to use for sampling color and depth textures
     Handle<TextureSampler> texture_sampler;
-    Handle<Buffer>         global_ubo;
+    // From Begin's global_data; only valid until the end of the frame
+    BufferView             global_data;
 
     // Mouse position relative to the surface
     // Used in global data
@@ -1107,22 +1109,11 @@ struct BindGroupEntry
     Handle<TextureSampler> sampler;
     u32                    binding;
     ResourceType::Enum     type = ResourceType::StorageBuffer;
-};
-
-struct BindGroupDescription
-{
-    const char* debug_name;
-
-    BindGroupEntry*  entries;
-    u32              entry_count;
-    u32              set_index; // default is 3
-    ShaderStageFlags stage_flags = SHADER_STAGE_FLAGS_ALL;
-};
-
-struct BindGroup
-{
-    // Required when binding
-    u32 set_index;
+    // Slot in the binding's array
+    u32                    array_index = 0;
+    // The part of the buffer that shaders see, in bytes; a size of 0 goes to its end
+    u64                    buffer_offset = 0;
+    u64                    buffer_size = 0;
 };
 
 struct PipelineBinding
@@ -1139,11 +1130,30 @@ struct PipelineSet
 {
     const PipelineBinding* bindings;
     u32                    binding_count;
-    // Written straight into the command buffer instead of a bound set; needs VK_KHR_push_descriptor
+    // Set with GraphicsDevice::SetBindings instead of a bind group; needs VK_KHR_push_descriptor
     bool                   push_descriptors = false;
     // A single array that shaders index into, such as all the textures
-    // Slots can be empty or written while the set is in use, and a set can be allocated with fewer than `count` slots
+    // Slots can be empty, or changed with UpdateBindGroup while the GPU uses the others
     bool                   bindless = false;
+};
+
+struct BindGroupDescription
+{
+    const char* debug_name;
+
+    const BindGroupEntry* entries;
+    u32                   entry_count;
+    u32                   set_index;
+    ShaderStageFlags      stage_flags = SHADER_STAGE_FLAGS_ALL;
+    // Vulkan only, for a bindless set: the pipeline's own description of it, which has the size of the array
+    // Null for other sets, which only have what's in `entries`
+    const PipelineSet*    bindless_set = nullptr;
+};
+
+struct BindGroup
+{
+    // Required when binding
+    u32 set_index;
 };
 
 struct PipelineShaderStage

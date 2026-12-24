@@ -83,19 +83,24 @@ struct VulkanBindGroup
     VkDescriptorSetLayout layout;
     // The pool the set has to be freed to
     VkDescriptorPool      pool;
+    // A bindless set has a pool to itself, which is destroyed with it
+    bool                  owns_pool;
     u32                   set_index;
 };
-
-#define KRAFT_VULKAN_MAX_PIPELINE_SETS 8
-#define KRAFT_VULKAN_MAX_BINDINGS_PER_SET 16
 
 struct VulkanPipeline
 {
     VkPipeline            pipeline;
     VkPipelineLayout      layout;
-    VkDescriptorSetLayout set_layouts[KRAFT_VULKAN_MAX_PIPELINE_SETS];
+    VkDescriptorSetLayout set_layouts[KRAFT_RENDERER_MAX_SETS];
     u32                   set_count;
     VkShaderStageFlags    push_constant_stages;
+};
+
+union VulkanDescriptorInfo
+{
+    VkDescriptorImageInfo  image;
+    VkDescriptorBufferInfo buffer;
 };
 
 // A new pool is made each time the last one is full
@@ -131,9 +136,6 @@ struct VulkanResourceManagerApi
     static VulkanCommandPool*    GetCommandPool(Handle<CommandPool> handle);
     static VulkanBindGroup*      GetBindGroup(Handle<BindGroup> handle);
     static VulkanPipeline*       GetPipeline(Handle<Pipeline> handle);
-
-    // Returns the number of active samplers and fills out_samplers with their VkSampler handles
-    static u32 GetActiveSamplers(VkSampler* out_samplers, u32 max_count);
 
     // Returns the VkDeviceAddress for a buffer created with BUFFER_USAGE_FLAGS_SHADER_DEVICE_ADDRESS
     static VkDeviceAddress GetBufferDeviceAddress(Handle<Buffer> handle);
@@ -754,7 +756,9 @@ static void CleanupPipeline(VulkanPipeline* pipeline) {
 
 static void CleanupBindGroup(VulkanBindGroup* bind_group) {
     VkDevice device = g_vulkan_device.logical_device.handle;
-    if (bind_group->set) {
+    if (bind_group->owns_pool) {
+        vkDestroyDescriptorPool(device, bind_group->pool, g_vulkan_device.allocation_callbacks);
+    } else if (bind_group->set) {
         vkFreeDescriptorSets(device, bind_group->pool, 1, &bind_group->set);
     }
 
@@ -1137,49 +1141,21 @@ static Handle<CommandPool> CreateCommandPool(const CommandPoolDescription& descr
     return state->cmd_pool_pool.Insert({}, out);
 }
 
-// Creates another descriptor pool for bind groups
-// Returns false if there's no room for another
-static bool AddDescriptorPool() {
-    if (state->descriptor_pool_count == KRAFT_VULKAN_MAX_DESCRIPTOR_POOLS) {
-        KERROR("[CreateBindGroup]: All %d descriptor pools are full", KRAFT_VULKAN_MAX_DESCRIPTOR_POOLS);
-        return false;
-    }
-
-    VkDevice device = g_vulkan_device.logical_device.handle;
-
-    VkDescriptorPoolSize pool_sizes[] = {
-        {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
-        {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64},
-    };
-
-    VkDescriptorPoolCreateInfo pool_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    pool_info.maxSets = 128;
-    pool_info.poolSizeCount = KRAFT_C_ARRAY_SIZE(pool_sizes);
-    pool_info.pPoolSizes = pool_sizes;
-    pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-
-    KRAFT_VK_CHECK(vkCreateDescriptorPool(device, &pool_info, g_vulkan_device.allocation_callbacks, &state->descriptor_pools[state->descriptor_pool_count]));
-    state->descriptor_pool_count++;
-
-    return true;
-}
-
 // Creates the layout of a set of bindings
 // Equal descriptions give compatible layouts, so a set made for one pipeline also works with another
 // Returns VK_NULL_HANDLE on failure
 static VkDescriptorSetLayout VulkanCreateDescriptorSetLayout(const PipelineSet& set) {
-    KASSERT(set.binding_count <= KRAFT_VULKAN_MAX_BINDINGS_PER_SET);
+    KASSERT(set.binding_count <= KRAFT_RENDERER_MAX_BINDINGS_PER_SET);
 
-    VkDescriptorSetLayoutBinding bindings[KRAFT_VULKAN_MAX_BINDINGS_PER_SET] = {};
-    VkDescriptorBindingFlags     binding_flags[KRAFT_VULKAN_MAX_BINDINGS_PER_SET] = {};
+    VkDescriptorSetLayoutBinding bindings[KRAFT_RENDERER_MAX_BINDINGS_PER_SET] = {};
+    VkDescriptorBindingFlags     binding_flags[KRAFT_RENDERER_MAX_BINDINGS_PER_SET] = {};
     for (u32 i = 0; i < set.binding_count; i++) {
         bindings[i].binding = set.bindings[i].binding;
         bindings[i].descriptorType = ToVulkanResourceType(set.bindings[i].type);
         bindings[i].descriptorCount = set.bindings[i].count;
         bindings[i].stageFlags = ToVulkanShaderStageFlags(set.bindings[i].stages);
         if (set.bindless) {
-            binding_flags[i] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT;
+            binding_flags[i] = VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT | VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
         }
     }
 
@@ -1209,84 +1185,130 @@ static VkDescriptorSetLayout VulkanCreateDescriptorSetLayout(const PipelineSet& 
     return layout;
 }
 
+// Fills in the Vulkan writes that put `entries` in a set
+// `writes` and `infos` need room for entry_count each; the writes point into `infos`
+// set: null when the writes are pushed into a command buffer
+static void VulkanDescriptorWrites(VkDescriptorSet set, const BindGroupEntry* entries, u32 entry_count, VkWriteDescriptorSet* writes, VulkanDescriptorInfo* infos) {
+    KASSERT(entry_count <= KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES);
+    for (u32 i = 0; i < entry_count; i++) {
+        const BindGroupEntry* entry = &entries[i];
+        bool                  has_texture = entry->type == ResourceType::CombinedTextureSampler || entry->type == ResourceType::Texture;
+        bool                  has_sampler = entry->type == ResourceType::CombinedTextureSampler || entry->type == ResourceType::Sampler;
+        if (has_texture || has_sampler) {
+            infos[i].image = {
+                .sampler = has_sampler ? VulkanResourceManagerApi::GetTextureSampler(entry->sampler)->sampler : VK_NULL_HANDLE,
+                .imageView = has_texture ? VulkanResourceManagerApi::GetTexture(entry->texture)->view : VK_NULL_HANDLE,
+                .imageLayout = has_texture ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+            };
+        } else {
+            infos[i].buffer = {
+                .buffer = VulkanResourceManagerApi::GetBuffer(entry->buffer)->handle,
+                .offset = entry->buffer_offset,
+                .range = entry->buffer_size > 0 ? entry->buffer_size : VK_WHOLE_SIZE,
+            };
+        }
+
+        writes[i] = {
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = set,
+            .dstBinding = entry->binding,
+            .dstArrayElement = entry->array_index,
+            .descriptorCount = 1,
+            .descriptorType = ToVulkanResourceType(entry->type),
+            // Vulkan only looks at the one descriptorType uses
+            .pImageInfo = &infos[i].image,
+            .pBufferInfo = &infos[i].buffer,
+        };
+    }
+}
+
+static void UpdateBindGroup(Handle<BindGroup> handle, const BindGroupEntry* entries, u32 entry_count) {
+    VkWriteDescriptorSet writes[KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES];
+    VulkanDescriptorInfo infos[KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES];
+    VulkanDescriptorWrites(state->bind_group_pool.Get(handle)->set, entries, entry_count, writes, infos);
+    vkUpdateDescriptorSets(g_vulkan_device.logical_device.handle, entry_count, writes, 0, nullptr);
+}
+
 static Handle<BindGroup> CreateBindGroup(const BindGroupDescription& description) {
     VkDevice        device = g_vulkan_device.logical_device.handle;
-    VulkanBindGroup out = {};
-
-    if (state->descriptor_pool_count == 0 && !AddDescriptorPool()) {
-        return Handle<BindGroup>::Invalid();
-    }
+    VulkanBindGroup out = {.set_index = description.set_index};
 
     // Same layout the pipeline has, so they're compatible
-    PipelineBinding bindings[KRAFT_VULKAN_MAX_BINDINGS_PER_SET] = {};
-    for (u32 i = 0; i < description.entry_count; i++) {
-        bindings[i] = {.binding = description.entries[i].binding, .type = description.entries[i].type, .count = 1, .stages = (u64)description.stage_flags};
+    PipelineBinding bindings[KRAFT_RENDERER_MAX_BINDINGS_PER_SET] = {};
+    PipelineSet     set = {.bindings = bindings, .binding_count = description.entry_count};
+    if (description.bindless_set) {
+        set = *description.bindless_set;
+    } else {
+        KASSERT(description.entry_count <= KRAFT_RENDERER_MAX_BINDINGS_PER_SET);
+        for (u32 i = 0; i < description.entry_count; i++) {
+            bindings[i] = {.binding = description.entries[i].binding, .type = description.entries[i].type, .count = 1, .stages = (u64)description.stage_flags};
+        }
     }
 
-    out.layout = VulkanCreateDescriptorSetLayout({.bindings = bindings, .binding_count = description.entry_count});
+    out.layout = VulkanCreateDescriptorSetLayout(set);
     if (!out.layout) {
         return Handle<BindGroup>::Invalid();
     }
 
-    // Try the last pool first, then a new one if it's full
     VkDescriptorSetAllocateInfo alloc_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc_info.descriptorPool = state->descriptor_pools[state->descriptor_pool_count - 1];
     alloc_info.descriptorSetCount = 1;
     alloc_info.pSetLayouts = &out.layout;
 
-    VkResult result = vkAllocateDescriptorSets(device, &alloc_info, &out.set);
-    if ((result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL) && AddDescriptorPool()) {
+    // Try the last pool first
+    VkResult result = VK_ERROR_OUT_OF_POOL_MEMORY;
+    if (state->descriptor_pool_count > 0 && !set.bindless) {
         alloc_info.descriptorPool = state->descriptor_pools[state->descriptor_pool_count - 1];
         result = vkAllocateDescriptorSets(device, &alloc_info, &out.set);
     }
 
-    if (result != VK_SUCCESS) {
-        KERROR("[CreateBindGroup]: vkAllocateDescriptorSets failed with %d", result);
-        vkDestroyDescriptorSetLayout(device, out.layout, g_vulkan_device.allocation_callbacks);
-        return Handle<BindGroup>::Invalid();
+    // Create another pool if that one is full, or for a bindless set, which needs a different kind
+    if (result == VK_ERROR_OUT_OF_POOL_MEMORY || result == VK_ERROR_FRAGMENTED_POOL) {
+        if (!set.bindless && state->descriptor_pool_count == KRAFT_VULKAN_MAX_DESCRIPTOR_POOLS) {
+            KERROR("[CreateBindGroup]: All %d descriptor pools are full", KRAFT_VULKAN_MAX_DESCRIPTOR_POOLS);
+            vkDestroyDescriptorSetLayout(device, out.layout, g_vulkan_device.allocation_callbacks);
+            return Handle<BindGroup>::Invalid();
+        }
+
+        VkDescriptorPoolSize pool_sizes[] = {
+            {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 64},
+            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 64},
+            {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 64},
+            {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 64},
+            {VK_DESCRIPTOR_TYPE_SAMPLER, 64},
+        };
+
+        VkDescriptorPoolCreateInfo pool_info = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+        pool_info.maxSets = 128;
+        pool_info.poolSizeCount = KRAFT_C_ARRAY_SIZE(pool_sizes);
+        pool_info.pPoolSizes = pool_sizes;
+
+        if (set.bindless) {
+            pool_sizes[0] = {ToVulkanResourceType(set.bindings[0].type), set.bindings[0].count};
+            pool_info.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
+            pool_info.maxSets = 1;
+            pool_info.poolSizeCount = 1;
+        }
+
+        KRAFT_VK_CHECK(vkCreateDescriptorPool(device, &pool_info, g_vulkan_device.allocation_callbacks, &alloc_info.descriptorPool));
+        if (!set.bindless) {
+            state->descriptor_pools[state->descriptor_pool_count++] = alloc_info.descriptorPool;
+        }
+
+        result = vkAllocateDescriptorSets(device, &alloc_info, &out.set);
     }
 
     out.pool = alloc_info.descriptorPool;
-    out.set_index = description.set_index;
-
-    VkWriteDescriptorSet   writes[16] = {};
-    VkDescriptorBufferInfo buffer_infos[16] = {};
-    VkDescriptorImageInfo  image_infos[16] = {};
-
-    for (u32 i = 0; i < description.entry_count; i++) {
-        BindGroupEntry* entry = &description.entries[i];
-
-        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        writes[i].dstSet = out.set;
-        writes[i].dstBinding = entry->binding;
-        writes[i].dstArrayElement = 0;
-        writes[i].descriptorCount = 1;
-        writes[i].descriptorType = ToVulkanResourceType(entry->type);
-
-        if (entry->type == ResourceType::CombinedTextureSampler || entry->type == ResourceType::Texture || entry->type == ResourceType::Sampler) {
-            if (entry->type != ResourceType::Sampler) {
-                image_infos[i].imageView = VulkanResourceManagerApi::GetTexture(entry->texture)->view;
-                image_infos[i].imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            }
-
-            if (entry->type != ResourceType::Texture) {
-                image_infos[i].sampler = VulkanResourceManagerApi::GetTextureSampler(entry->sampler)->sampler;
-            }
-
-            writes[i].pImageInfo = &image_infos[i];
-        } else {
-            VulkanBuffer* vk_buffer = VulkanResourceManagerApi::GetBuffer(entry->buffer);
-
-            buffer_infos[i].buffer = vk_buffer->handle;
-            buffer_infos[i].offset = 0;
-            buffer_infos[i].range = VK_WHOLE_SIZE;
-            writes[i].pBufferInfo = &buffer_infos[i];
-        }
+    out.owns_pool = set.bindless;
+    if (result != VK_SUCCESS) {
+        KERROR("[CreateBindGroup]: vkAllocateDescriptorSets failed with %d", result);
+        CleanupBindGroup(&out);
+        return Handle<BindGroup>::Invalid();
     }
 
-    vkUpdateDescriptorSets(device, description.entry_count, writes, 0, nullptr);
-
-    return state->bind_group_pool.Insert({.set_index = description.set_index}, out);
+    Handle<BindGroup> handle = state->bind_group_pool.Insert({.set_index = description.set_index}, out);
+    UpdateBindGroup(handle, description.entries, description.entry_count);
+    return handle;
 }
 
 static void DestroyTexture(Handle<Texture> handle) {
@@ -1317,7 +1339,7 @@ static void DestroyCommandPool(Handle<CommandPool> handle) {
 static Handle<Pipeline> CreatePipeline(const PipelineDescription& description) {
     VkDevice       device = g_vulkan_device.logical_device.handle;
     VulkanPipeline out = {};
-    KASSERT(description.set_count <= KRAFT_VULKAN_MAX_PIPELINE_SETS);
+    KASSERT(description.set_count <= KRAFT_RENDERER_MAX_SETS);
 
     out.set_count = description.set_count;
     out.push_constant_stages = ToVulkanShaderStageFlags(description.push_constant_stages);
@@ -1465,6 +1487,13 @@ static void DestroyPipeline(Handle<Pipeline> handle) {
 
 static void DestroyBindGroup(Handle<BindGroup> handle) {
     state->bind_group_pool.MarkForDelete(handle);
+}
+
+static u32 GetTextureSamplers(Handle<TextureSampler>* out_samplers, u32 max_count) {
+    // Samplers are never destroyed, so there are no gaps
+    u32 count = math::Min((u32)state->texture_sampler_pool.GetSize(), max_count);
+    MemCpy(out_samplers, state->texture_sampler_pool.handles, count * sizeof(Handle<TextureSampler>));
+    return count;
 }
 
 static u8* GetBufferData(Handle<Buffer> handle) {
@@ -1729,19 +1758,6 @@ VulkanPipeline* VulkanResourceManagerApi::GetPipeline(Handle<Pipeline> handle) {
     return state->pipeline_pool.Get(handle);
 }
 
-u32 VulkanResourceManagerApi::GetActiveSamplers(VkSampler* out_samplers, u32 max_count) {
-    // Samplers are never deleted so we don't check for any holes here
-    u32 count = 0;
-    state->texture_sampler_pool.ForEach([&](u16 index, VulkanTextureSampler* sampler, TextureSampler* metadata) {
-        if (count < max_count) {
-            out_samplers[index] = sampler->sampler;
-            count++;
-        }
-    });
-
-    return count;
-}
-
 VkDeviceAddress VulkanResourceManagerApi::GetBufferDeviceAddress(Handle<Buffer> handle) {
     VulkanBuffer* buf = GetBuffer(handle);
     return buf ? buf->device_address : 0;
@@ -1775,6 +1791,8 @@ struct ResourceManager* CreateVulkanResourceManager(ArenaAllocator* arena, u32 t
     api->DestroyCommandBuffer = DestroyCommandBuffer;
     api->DestroyCommandPool = DestroyCommandPool;
     api->DestroyBindGroup = DestroyBindGroup;
+    api->UpdateBindGroup = UpdateBindGroup;
+    api->GetTextureSamplers = GetTextureSamplers;
     api->DestroyPipeline = DestroyPipeline;
     api->GetBufferData = GetBufferData;
     api->GetBufferDeviceAddress = GetBufferDeviceAddress;
