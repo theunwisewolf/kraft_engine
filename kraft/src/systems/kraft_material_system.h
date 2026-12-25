@@ -21,12 +21,14 @@ struct MaterialReference {
 struct MaterialSystemState {
     ArenaAllocator* arena;
 
-    u16 material_buffer_size;
     u16 max_materials_count;
     bool dirty = false;
 
     MaterialReference* material_references;
-    CArray(u8) materials_buffer;
+    u8* materials_buffer;
+    u32 materials_buffer_size;
+    // Up to the end of the last material
+    u32 materials_buffer_used;
 };
 
 struct MaterialSystem {
@@ -44,9 +46,14 @@ struct MaterialSystem {
 
     template <typename T> static bool SetProperty(Material* instance, String8 name, T value);
 
+    // Gives a shader's materials new places when their size changed, which it can when the shader is loaded again
+    // They keep their bytes, so properties added at the end start out as zero
+    static void ResizeMaterials(const Shader* shader);
+
     static bool IsDirty();
     static void SetDirty(bool value);
-    static u8* GetMaterialsBuffer();
+    // The properties of every material, only as far as the buffer is used
+    static String8 GetMaterialsBuffer();
 };
 
 } // namespace kraft

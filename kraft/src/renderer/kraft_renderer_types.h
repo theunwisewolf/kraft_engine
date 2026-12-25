@@ -18,6 +18,9 @@
 // Most entries CreateBindGroup, UpdateBindGroup and SetBindings take at once; every slot of an array is an entry
 #define KRAFT_RENDERER_MAX_BIND_GROUP_ENTRIES 32
 
+// The binding in set 0 that shaders read materials from
+#define KRAFT_RENDERER_MATERIALS_BINDING 2
+
 // A material keeps a sampler's index in the top 4 bits of its texture id
 #define KRAFT_RENDERER_MAX_SAMPLERS 16
 

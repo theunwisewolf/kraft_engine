@@ -1273,11 +1273,16 @@ bool LoadShaderFX(ArenaAllocator* arena, String8 path, ShaderEffect* effect) {
     fs::CloseFile(&file);
 
     Buffer Reader((char*)file_data.ptr, file_data.count);
+    if (Reader.Readu32() != KRAFT_SHADERFX_FORMAT) {
+        KERROR("[LoadShaderFX]: '%S' comes from another version of the shader compiler. Build tools/shader_compiler again, then compile the shader with it", path);
+        ScratchEnd(scratch);
+        return false;
+    }
+
     effect->name = Reader.ReadString(arena);
 
     // The file holds the source's name, and the source sits next to the .bkfx
-    // Basename also handles files from older compilers, which held the source's full path
-    String8 source_name = fs::Basename(scratch.arena, Reader.ReadString(scratch.arena));
+    String8 source_name = Reader.ReadString(scratch.arena);
     effect->resource_path = fs::CleanPath(arena, fs::PathJoin(scratch.arena, fs::Dirname(scratch.arena, path), source_name));
 
     effect->vertex_layout_count = Reader.Readu32();
@@ -1420,6 +1425,8 @@ bool LoadShaderFX(ArenaAllocator* arena, String8 path, ShaderEffect* effect) {
             effect->variants[v].shader_stages[j].code_fragment.code = Reader.ReadString(arena);
         }
     }
+
+    effect->material_size = Reader.Readu32();
 
     ScratchEnd(scratch);
 

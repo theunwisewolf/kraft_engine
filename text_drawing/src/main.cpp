@@ -621,7 +621,6 @@ int main(int argc, char** argv) {
     auto window = CreateWindow({.Title = "TextDrawing", .Width = 1280, .Height = 768, .StartMaximized = true, .Focused = g_frame_bench.count == 0});
     auto renderer = CreateRenderer({
         .backend = RENDERER_BACKEND_TYPE_VULKAN,
-        .material_buffer_size = 32,
         .allow_frame_capture = screenshot_path.count > 0,
     });
 

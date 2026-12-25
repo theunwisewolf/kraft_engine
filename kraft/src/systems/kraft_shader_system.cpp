@@ -142,6 +142,11 @@ static void BuildUniformCache(Shader* shader) {
         const auto& resource_bindings = effect.local_resources[i].bindings;
         for (int j = 0; j < effect.local_resources[i].binding_count; j++) {
             const auto& binding = resource_bindings[j];
+            // Material properties are in set 0; the app fills the other sets itself
+            if (binding.set != 0) {
+                continue;
+            }
+
             if (binding.type == r::ResourceType::UniformBuffer) {
                 u32         cursor = 0;
                 const auto& buffer_definition = effect.uniform_buffers[binding.parent_index];
@@ -188,6 +193,7 @@ bool ShaderSystem::ReloadShader(Shader* shader) {
 
     // Rebuild the uniform cache
     BuildUniformCache(shader);
+    MaterialSystem::ResizeMaterials(shader);
 
     g_Renderer->CreateRenderPipeline(shader);
 

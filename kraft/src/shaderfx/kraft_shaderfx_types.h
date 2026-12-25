@@ -1,5 +1,8 @@
 #pragma once
 
+// The first 4 bytes of a .bkfx file ("KFX2"); change it whenever the format changes, so older files aren't misread
+#define KRAFT_SHADERFX_FORMAT 0x3258464B
+
 namespace kraft::shaderfx {
 
 struct VertexAttribute
@@ -125,6 +128,9 @@ struct ShaderEffect
     // The parser reads it from its input
     // LoadShaderFX rebuilds it from the folder of the .bkfx it loaded
     String8 resource_path;
+
+    // Bytes from one material to the next in the materials buffer, which is the size of the shader's GLSL struct
+    u32 material_size;
 
     u32 vertex_layout_count;
     u32 local_resource_count;

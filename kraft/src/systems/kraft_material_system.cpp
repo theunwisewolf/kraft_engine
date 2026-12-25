@@ -12,7 +12,6 @@ namespace kraft {
 
 static MaterialSystemState* material_system_state = 0;
 
-static void ReleaseMaterialInternal(u32 Index);
 // static void CreateDefaultMaterialsInternal();
 static bool LoadMaterialFromFileInternal(ArenaAllocator* arena, String8 file_path, MaterialDataIntermediateFormat* data);
 
@@ -21,9 +20,9 @@ void MaterialSystem::Init(const RendererOptions& options) {
 
     material_system_state = ArenaPush(arena, MaterialSystemState);
     material_system_state->arena = arena;
-    material_system_state->material_buffer_size = options.material_buffer_size;
     material_system_state->max_materials_count = options.max_materials;
-    material_system_state->materials_buffer = ArenaPushArray(arena, u8, material_system_state->material_buffer_size * material_system_state->max_materials_count);
+    material_system_state->materials_buffer_size = options.materials_buffer_size;
+    material_system_state->materials_buffer = ArenaPushArray(arena, u8, options.materials_buffer_size);
     material_system_state->material_references = ArenaPushArray(arena, MaterialReference, material_system_state->max_materials_count);
 }
 
@@ -58,6 +57,41 @@ Material* MaterialSystem::CreateMaterialFromFile(String8 raw_file_path) {
     return CreateMaterialWithData(data);
 }
 
+// Finds room for a material in the materials buffer and fills it with zeros
+// The shader reads the buffer as an array of its own struct, so the material has to start at a multiple of `size`
+// Returns false if the buffer is full; the material stays where it was then
+static bool PlaceMaterial(Material* material, u32 size) {
+    u32 index = 0;
+    bool moved = true;
+    while (moved) {
+        moved = false;
+        for (u32 i = 0; i < material_system_state->max_materials_count; i++) {
+            const MaterialReference* other = &material_system_state->material_references[i];
+            u32 start = other->material.buffer_index * other->material.buffer_size;
+            u32 end = start + other->material.buffer_size;
+            if (other->ref_count > 0 && start < (index + 1) * size && index * size < end) {
+                index = (end + size - 1) / size;
+                moved = true;
+            }
+        }
+    }
+
+    u32 end = (index + 1) * size;
+    if (end > material_system_state->materials_buffer_size) {
+        KERROR("[PlaceMaterial]: No room for material '%S'. Raise RendererOptions::materials_buffer_size, which is %d bytes", material->name, material_system_state->materials_buffer_size);
+        return false;
+    }
+
+    material->buffer_index = index;
+    material->buffer_size = size;
+    MemZero(material_system_state->materials_buffer + index * size, size);
+    material_system_state->materials_buffer_used = math::Max(material_system_state->materials_buffer_used, end);
+    // Nothing to upload while no material has any properties
+    material_system_state->dirty = material_system_state->materials_buffer_used > 0;
+
+    return true;
+}
+
 Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateFormat& data) {
     u32 free_index = u32(-1);
     for (u32 i = 0; i < material_system_state->max_materials_count; ++i) {
@@ -74,7 +108,6 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
 
     // material_system_state->IndexMapping[data.Name] = free_index;
     MaterialReference* ref = &material_system_state->material_references[free_index];
-    ref->ref_count = 1;
 
     // Load the shader
     Shader* shader = ShaderSystem::AcquireShader(data.shader_asset);
@@ -89,9 +122,12 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
     instance->asset_path = data.filepath;
     instance->shader = shader;
 
-    // Offset into the material buffer
-    u8* material_buf = material_system_state->materials_buffer + free_index * material_system_state->material_buffer_size;
-    MemZero(material_buf, material_system_state->material_buffer_size);
+    if (!PlaceMaterial(instance, shader->effect.material_size)) {
+        ShaderSystem::ReleaseShader(shader);
+        return nullptr;
+    }
+
+    u8* material_buf = material_system_state->materials_buffer + instance->buffer_index * instance->buffer_size;
 
     // Copy over the material properties from the material data
     for (auto it = shader->uniform_cache_mapping.begin(); it != shader->uniform_cache_mapping.end(); it++) {
@@ -112,6 +148,7 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
         const MaterialProperty* property = &material_it->second;
         if (property->Size != uniform->Stride) {
             KERROR("[CreateMaterialWithData]: Material %S data type mismatch for uniform %lld. Expected size: %d, got %d.", data.name, uniform_key, uniform->Stride, property->Size);
+            ShaderSystem::ReleaseShader(shader);
             return nullptr;
         }
 
@@ -135,70 +172,54 @@ Material* MaterialSystem::CreateMaterialWithData(const MaterialDataIntermediateF
         }
     }
 
-    // Validate that material data fits within MaterialBufferSize
-    {
-        u32 max_offset = 0;
-        for (auto it = shader->uniform_cache_mapping.begin(); it != shader->uniform_cache_mapping.end(); it++) {
-            ShaderUniform* uniform = &shader->uniform_cache[it->second];
-            if (uniform->Scope != r::ShaderUniformScope::Instance)
-                continue;
-
-            u32 end = uniform->Offset + uniform->Stride;
-            if (end > max_offset)
-                max_offset = end;
-        }
-
-        if (max_offset > material_system_state->material_buffer_size) {
-            KERROR(
-                "[CreateMaterialWithData]: Material '%S' requires %d bytes but MaterialBufferSize is %d. Material data will overflow into adjacent materials!",
-                data.name,
-                max_offset,
-                material_system_state->material_buffer_size
-            );
-        }
-    }
-
-    // Set the buffer to dirty so it's reuploaded to the gpu
-    material_system_state->dirty = true;
-
     instance->properties = data.properties;
+    ref->ref_count = 1;
     return instance;
 }
 
 void MaterialSystem::DestroyMaterial(String8 name) {
-    Material* instance = 0;
-    for (i32 i = 0; i < material_system_state->max_materials_count; i++) {
-        if (StringEqual(material_system_state->material_references[i].material.name, name)) {
-            instance = &material_system_state->material_references[i].material;
-            break;
+    for (u32 i = 0; i < material_system_state->max_materials_count; i++) {
+        MaterialReference* ref = &material_system_state->material_references[i];
+        if (ref->ref_count == 0 || !StringEqual(ref->material.name, name)) {
+            continue;
         }
-    }
 
-    if (!instance) {
-        KERROR("[MaterialSystem::DestroyMaterial]: Unknown material %S", name);
+        if (i == 0) {
+            KWARN("[MaterialSystem::DestroyMaterial]: Default material cannot be released!");
+            return;
+        }
+
+        DestroyMaterial(&ref->material);
         return;
     }
 
-    KDEBUG("[MaterialSystem::DestroyMaterial]: Releasing material %S", name);
-    if (instance->id == 0) {
-        KWARN("[MaterialSystem::DestroyMaterial]: Default material cannot be released!");
-        return;
-    }
-
-    ReleaseMaterialInternal(instance->id);
+    KERROR("[MaterialSystem::DestroyMaterial]: Unknown material %S", name);
 }
 
 void MaterialSystem::DestroyMaterial(Material* instance) {
     KASSERT(instance->id < material_system_state->max_materials_count);
     KDEBUG("[MaterialSystem::DestroyMaterial]: Destroying material %S", instance->name);
 
-    MaterialReference* ref = &material_system_state->material_references[instance->id];
-    if (!ref) {
-        KERROR("Invalid material %S", instance->name);
-    }
-
     ShaderSystem::ReleaseShader(instance->shader);
-    MemZero(instance, sizeof(Material));
+    material_system_state->material_references[instance->id].ref_count = 0;
+    *instance = {};
+}
+
+void MaterialSystem::ResizeMaterials(const Shader* shader) {
+    for (u32 i = 0; i < material_system_state->max_materials_count; i++) {
+        MaterialReference* ref = &material_system_state->material_references[i];
+        Material* material = &ref->material;
+        if (ref->ref_count == 0 || material->shader != shader || material->buffer_size == shader->effect.material_size) {
+            continue;
+        }
+
+        // The old place still counts as taken, so the new one never overlaps it
+        u32 old_size = material->buffer_size;
+        const u8* old_data = material_system_state->materials_buffer + material->buffer_index * old_size;
+        if (PlaceMaterial(material, shader->effect.material_size)) {
+            MemCpy(material_system_state->materials_buffer + material->buffer_index * material->buffer_size, old_data, math::Min(old_size, material->buffer_size));
+        }
+    }
 }
 
 bool MaterialSystem::SetTexture(Material* instance, String8 key, String8 texture_path) {
@@ -219,7 +240,7 @@ bool MaterialSystem::SetTexture(Material* instance, String8 key, r::Handle<Textu
         return false;
     }
 
-    u8* material_buf = material_system_state->materials_buffer + instance->id * material_system_state->material_buffer_size;
+    u8* material_buf = material_system_state->materials_buffer + instance->buffer_index * instance->buffer_size;
 
     ShaderUniform uniform;
     if (!ShaderSystem::GetUniform(shader, key, &uniform)) {
@@ -243,26 +264,13 @@ void MaterialSystem::SetDirty(bool value) {
     material_system_state->dirty = value;
 }
 
-u8* MaterialSystem::GetMaterialsBuffer() {
-    return material_system_state->materials_buffer;
+String8 MaterialSystem::GetMaterialsBuffer() {
+    return {.ptr = material_system_state->materials_buffer, .count = material_system_state->materials_buffer_used};
 }
 
 //
 // Internal private methods
 //
-
-static void ReleaseMaterialInternal(u32 index) {
-    MaterialReference ref = material_system_state->material_references[index];
-    if (ref.ref_count == 0) {
-        KWARN("[MaterialSystem::ReleaseMaterial]: Material %S already released!", ref.material.name);
-        return;
-    }
-
-    ref.ref_count--;
-    if (ref.ref_count == 0) {
-        MaterialSystem::DestroyMaterial(&ref.material);
-    }
-}
 
 // static void CreateDefaultMaterialsInternal()
 // {
@@ -572,13 +580,13 @@ static bool LoadMaterialFromFileInternal(ArenaAllocator* arena, String8 file_pat
     template <> bool MaterialSystem::SetProperty(Material* instance, String8 key, T value) {                                                                                                           \
         Shader* shader = instance->shader;                                                                                                                                                             \
         u64 key_hash = FNV1AHashBytes(key);                                                                                                                                                            \
-        auto it = shader->uniform_cache_mapping.find(key_hash);                                                                                                                                          \
-        if (it == shader->uniform_cache_mapping.end()) {                                                                                                                                                 \
+        auto it = shader->uniform_cache_mapping.find(key_hash);                                                                                                                                        \
+        if (it == shader->uniform_cache_mapping.end()) {                                                                                                                                               \
             KERROR("[SetProperty]: Unknown property '%S' on material '%S'", key, instance->name);                                                                                                      \
             return false;                                                                                                                                                                              \
         }                                                                                                                                                                                              \
                                                                                                                                                                                                        \
-        u8* material_buffer = material_system_state->materials_buffer + instance->id * material_system_state->material_buffer_size;                                                                    \
+        u8* material_buffer = material_system_state->materials_buffer + instance->buffer_index * instance->buffer_size;                                                                                \
                                                                                                                                                                                                        \
         ShaderUniform uniform;                                                                                                                                                                         \
         if (!ShaderSystem::GetUniform(shader, key, &uniform)) {                                                                                                                                        \

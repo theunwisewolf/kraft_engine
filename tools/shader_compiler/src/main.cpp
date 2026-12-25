@@ -61,7 +61,7 @@ bool CompileShaderFX(ArenaAllocator* arena, String8 input_path, String8 output_p
     shaderfx::ShaderFXParser Parser;
     Parser.Verbose = compiler_opts.verbose;
 
-    shaderfx::ShaderEffect effect;
+    shaderfx::ShaderEffect effect = {};
     if (!Parser.Parse(arena, clean_input_path, &lexer, &effect)) {
         KERROR("Parsing failed\nLine: %d\nColumn: %d\nError: %S", Parser.ErrorLine, Parser.ErrorColumn, Parser.error_str);
         ScratchEnd(scratch);
@@ -71,11 +71,11 @@ bool CompileShaderFX(ArenaAllocator* arena, String8 input_path, String8 output_p
     bool result = CompileShaderFX(arena, &effect, output_path, compiler_opts);
 
     // Validate the effect
-    if (compiler_opts.validate) {
+    if (result && compiler_opts.validate) {
         KINFO("Validating shaderfx %S", input_path);
         shaderfx::ShaderEffect written_effect;
-        shaderfx::LoadShaderFX(scratch.arena, output_path, &written_effect);
-        if (!shaderfx::ValidateShaderFX(&written_effect, &effect)) {
+        result = shaderfx::LoadShaderFX(scratch.arena, output_path, &written_effect) && shaderfx::ValidateShaderFX(&written_effect, &effect);
+        if (!result) {
             KERROR("Validation failed!");
         }
     }
@@ -176,7 +176,33 @@ bool CompileShaderFX(ArenaAllocator* arena, shaderfx::ShaderEffect* shader, Stri
     shaderc_compilation_result_t result;
     shaderc_compile_options_t shaderc_compile_opts;
 
+    // The block of material properties, and where the material system puts each of them
+    const shaderfx::UniformBufferDefinition* properties = nullptr;
+    for (u32 i = 0; i < shader->local_resource_count; i++) {
+        for (u32 j = 0; j < shader->local_resources[i].binding_count; j++) {
+            const shaderfx::ResourceBinding& binding = shader->local_resources[i].bindings[j];
+            if (binding.set != 0) {
+                continue;
+            }
+
+            if (binding.type == r::ResourceType::StorageBuffer) {
+                properties = &shader->storage_buffers[binding.parent_index];
+            } else if (binding.type == r::ResourceType::UniformBuffer) {
+                properties = &shader->uniform_buffers[binding.parent_index];
+            }
+        }
+    }
+
+    u32 property_count = properties ? properties->field_count : 0;
+    u32 properties_end = 0;
+    u32* property_offsets = ArenaPushArray(arena, u32, property_count);
+    for (u32 i = 0; i < property_count; i++) {
+        property_offsets[i] = (u32)math::AlignUp(properties_end, r::ShaderDataType::GetAlignment(properties->fields[i].type));
+        properties_end = property_offsets[i] + (u32)r::ShaderDataType::SizeOf(properties->fields[i].type);
+    }
+
     kraft::Buffer binary_output;
+    binary_output.Writeu32(KRAFT_SHADERFX_FORMAT);
     binary_output.WriteString(shader->name);
     // Only the source's name, so the output is the same wherever the compiler is run from
     binary_output.WriteString(fs::Basename(arena, shader->resource_path));
@@ -351,6 +377,57 @@ bool CompileShaderFX(ArenaAllocator* arena, shaderfx::ShaderEffect* shader, Stri
                 SpvReflectResult spv_reflect_result = spvReflectCreateShaderModule((size_t)shaderc_result_get_length(result), (const void*)shaderc_result_get_bytes(result), &module);
                 KASSERT(spv_reflect_result == SPV_REFLECT_RESULT_SUCCESS);
 
+                // The GLSL struct has to have the same properties in the same places
+                const SpvReflectDescriptorBinding* materials = spvReflectGetDescriptorBinding(&module, KRAFT_RENDERER_MATERIALS_BINDING, 0, &spv_reflect_result);
+                if (materials) {
+                    // The buffer's only member is the array of materials
+                    const SpvReflectBlockVariable& material = materials->block.members[0];
+                    const char* struct_name = material.type_description->type_name;
+                    // spirv-reflect only fills in the variable's own copy for arrays with a fixed length
+                    u32 struct_size = material.type_description->traits.array.stride;
+                    for (u32 k = 0; k < property_count; k++) {
+                        String8 name = properties->fields[k].name;
+                        u32 size = (u32)r::ShaderDataType::SizeOf(properties->fields[k].type);
+                        if (k >= material.member_count) {
+                            KERROR("'%S' shader compilation failed with error: '%S' is in %S, but not in the GLSL struct %s", shader->resource_path, name, properties->name, struct_name);
+                            return false;
+                        }
+
+                        const SpvReflectBlockVariable& member = material.members[k];
+                        if (!StringEqual(name, String8FromCString((char*)member.name)) || member.offset != property_offsets[k] || member.size != size) {
+                            KERROR(
+                                "'%S' shader compilation failed with error: %S has '%S' at byte %d (%d bytes), but the GLSL struct %s has '%s' at byte %d (%d bytes)",
+                                shader->resource_path,
+                                properties->name,
+                                name,
+                                property_offsets[k],
+                                size,
+                                struct_name,
+                                member.name,
+                                member.offset,
+                                member.size
+                            );
+                            return false;
+                        }
+                    }
+
+                    if (properties && material.member_count > property_count) {
+                        KERROR(
+                            "'%S' shader compilation failed with error: '%s' is in the GLSL struct %s, but not in %S", shader->resource_path, material.members[property_count].name, struct_name, properties->name
+                        );
+                        return false;
+                    }
+
+                    if (shader->material_size != 0 && shader->material_size != struct_size) {
+                        KERROR(
+                            "'%S' shader compilation failed with error: %s is %d bytes, but another variant's or stage's struct is %d", shader->resource_path, struct_name, struct_size, shader->material_size
+                        );
+                        return false;
+                    }
+
+                    shader->material_size = struct_size;
+                }
+
                 // Enumerate and extract shader's input variables
                 u32 var_count = 0;
                 SPIRV_REFLECT_CHECK(spvReflectEnumerateInputVariables(&module, &var_count, NULL));
@@ -409,6 +486,13 @@ bool CompileShaderFX(ArenaAllocator* arena, shaderfx::ShaderEffect* shader, Stri
     }
 
     shaderc_compiler_release(compiler);
+
+    // The shader never reads its materials, but their properties still need room
+    if (shader->material_size == 0) {
+        shader->material_size = properties_end;
+    }
+
+    binary_output.Writeu32(shader->material_size);
 
     fs::FileHandle file;
     if (fs::OpenFile(output_path, fs::FILE_OPEN_MODE_WRITE, true, &file)) {

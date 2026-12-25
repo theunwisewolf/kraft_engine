@@ -71,7 +71,7 @@ static const PipelineBinding g_frame_bindings[] = {
     {.binding = 0, .type = ResourceType::UniformBuffer, .count = 1, .stages = SHADER_STAGE_FLAGS_ALL},
     {.binding = 1, .type = ResourceType::Sampler, .count = KRAFT_RENDERER_MAX_SAMPLERS, .stages = SHADER_STAGE_FLAGS_ALL},
     // Every material's properties
-    {.binding = 2, .type = ResourceType::StorageBuffer, .count = 1, .stages = SHADER_STAGE_FLAGS_ALL},
+    {.binding = KRAFT_RENDERER_MATERIALS_BINDING, .type = ResourceType::StorageBuffer, .count = 1, .stages = SHADER_STAGE_FLAGS_ALL},
 };
 
 static const PipelineBinding g_textures_binding = {.binding = 0, .type = ResourceType::Texture, .count = KRAFT_RENDERER__MAX_GLOBAL_TEXTURES, .stages = SHADER_STAGE_FLAGS_FRAGMENT};
@@ -141,9 +141,8 @@ void RendererFrontend::Init() {
     renderer_data_internal.current_vertex_buffer_offset = 0;
     renderer_data_internal.current_index_buffer_offset = 0;
 
-    u64 materials_buffer_size = this->settings->max_materials * this->settings->material_buffer_size;
     renderer_data_internal.materials_gpu_buffer = ResourceManager->CreateBuffer({
-        .Size = materials_buffer_size,
+        .Size = this->settings->materials_buffer_size,
         .UsageFlags = BUFFER_USAGE_FLAGS_STORAGE_BUFFER | BUFFER_USAGE_FLAGS_TRANSFER_DST,
         .MemoryPropertyFlags = MEMORY_PROPERTY_FLAGS_DEVICE_LOCAL,
         .SharingMode = SharingMode::Exclusive,
@@ -220,16 +219,15 @@ bool RendererFrontend::PrepareFrame() {
         }
     }
 
-    // Upload all the materials if dirty
+    // Upload all the materials if any of them changed
     if (MaterialSystem::IsDirty()) {
-        auto       materials = MaterialSystem::GetMaterialsBuffer();
-        u64        materials_buffer_size = this->settings->max_materials * this->settings->material_buffer_size;
-        BufferView staging = ResourceManager->CreateTempBuffer(materials_buffer_size);
+        String8    materials = MaterialSystem::GetMaterialsBuffer();
+        BufferView staging = ResourceManager->CreateTempBuffer(materials.count);
 
         prepare_stats.materials_uploaded = true;
         {
             KRAFT_TIMING_STATS_BEGIN(material_stage_memcpy_timer);
-            MemCpy(staging.Ptr, materials, materials_buffer_size);
+            MemCpy(staging.Ptr, materials.ptr, materials.count);
             KRAFT_TIMING_STATS_ACCUM(material_stage_memcpy_timer, prepare_stats.material_stage_memcpy_ms);
         }
 
@@ -238,7 +236,7 @@ bool RendererFrontend::PrepareFrame() {
             ResourceManager->UploadBuffer({
                 .DstBuffer = renderer_data_internal.materials_gpu_buffer,
                 .SrcBuffer = staging.GPUBuffer,
-                .SrcSize = materials_buffer_size,
+                .SrcSize = materials.count,
                 .DstOffset = 0,
                 .SrcOffset = staging.Offset,
             });
@@ -681,7 +679,7 @@ void RenderSurface::Submit(const Renderable& renderable, u16 render_queue) {
     DrawConstants* constants = ArenaPush(this->frame_arena, DrawConstants);
     constants->model = renderable.ModelMatrix;
     constants->entity_id = renderable.EntityId;
-    constants->material_idx = renderable.MaterialInstance->id;
+    constants->material_idx = renderable.MaterialInstance->buffer_index;
     constants->mouse_position = this->relative_mouse_position;
     constants->vertex_address = ResourceManager->GetBufferDeviceAddress(vertex_buffer) + renderable.DrawData.VertexByteOffset;
 
@@ -763,7 +761,7 @@ void RenderSurface::End() {
             u32                    sampler_count = ResourceManager->GetTextureSamplers(samplers, KRAFT_RENDERER_MAX_SAMPLERS);
             BindGroupEntry         entries[2 + KRAFT_RENDERER_MAX_SAMPLERS] = {
                 {.buffer = this->global_data.GPUBuffer, .binding = 0, .type = ResourceType::UniformBuffer, .buffer_offset = this->global_data.Offset, .buffer_size = sizeof(GlobalShaderData)},
-                {.buffer = renderer_data_internal.materials_gpu_buffer, .binding = 2, .type = ResourceType::StorageBuffer},
+                {.buffer = renderer_data_internal.materials_gpu_buffer, .binding = KRAFT_RENDERER_MATERIALS_BINDING, .type = ResourceType::StorageBuffer},
             };
 
             for (u32 j = 0; j < sampler_count; j++) {

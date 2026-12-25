@@ -169,7 +169,7 @@ int main(int argc, char** argv) {
     });
 
     auto renderer = CreateRenderer({
-        .backend = RENDERER_BACKEND_TYPE_VULKAN, .material_buffer_size = 64,
+        .backend = RENDERER_BACKEND_TYPE_VULKAN,
         // .msaa_samples = 8,
     });
 

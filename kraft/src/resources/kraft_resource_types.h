@@ -113,6 +113,10 @@ struct Material
 
     // Reference to the underlying shader
     Shader* shader;
+
+    // Where its properties are in the materials buffer: the index its shader reads it at, and the shader's material_size
+    u32 buffer_index;
+    u32 buffer_size;
 };
 
 struct Geometry

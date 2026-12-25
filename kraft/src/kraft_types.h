@@ -1,5 +1,6 @@
 #pragma once
 
+#include <core/kraft_allocators.h>
 #include <core/kraft_string.h>
 #include <renderer/gpu/kraft_gpu.h>
 #include <platform/kraft_window_types.h>
@@ -18,8 +19,8 @@ struct RendererOptions
     bool                vsync = false;
     u16                 texture_cache_size = 512;
     u16                 max_materials = 1024;
-    // The most a single material's data can take, in bytes
-    u16                 material_buffer_size = 64;
+    // Room for the properties of every material together, in bytes
+    u32                 materials_buffer_size = KRAFT_SIZE_KB(256);
     // 1 for no MSAA, or 2, 4 or 8 samples; lowered to what the GPU supports
     u8                  msaa_samples = 1;
     GpuPreference       gpu_preference = GPU_PREFERENCE_DISCRETE;

@@ -760,7 +760,6 @@ int main(int argc, char** argv)
     auto Window = kraft::CreateWindow("KraftEditor", 1280, 768);
     auto Renderer = kraft::CreateRenderer({
         .backend = kraft::RENDERER_BACKEND_TYPE_VULKAN,
-        .material_buffer_size = 64,
     });
 
     Window->Maximize();
