@@ -577,7 +577,7 @@ VulkanMemoryBarrier(VkCommandBuffer command_buffer, VkPipelineStageFlags2 src_st
 }
 
 // Records a layout change for a texture upload or read; only covers the first mip level
-void VulkanTransitionImageLayout(VulkanCommandBuffer* cmd_buffer, VkImage image, VkImageLayout old_layout, VkImageLayout new_layout) {
+static void VulkanTransitionImageLayout(Handle<CommandBuffer> command_buffer, Handle<Texture> texture, VkImageLayout old_layout, VkImageLayout new_layout) {
     VulkanImageBarrierDescription description = {
         .old_layout = old_layout,
         .new_layout = new_layout,
@@ -622,15 +622,17 @@ void VulkanTransitionImageLayout(VulkanCommandBuffer* cmd_buffer, VkImage image,
         return;
     }
 
-    VulkanImageBarrier(cmd_buffer->resource, image, 0, description);
+    VulkanImageBarrier(VulkanResourceManagerApi::GetCommandBuffer(command_buffer)->resource, VulkanResourceManagerApi::GetTexture(texture)->image, 0, description);
 }
 
 //
 // Command buffers
 //
 
-// Submits the command buffer and waits until the queue is idle; doesn't free the command buffer
-void VulkanEndAndSubmitSingleUseCommandBuffer(VkCommandPool pool, VulkanCommandBuffer* buffer, VkQueue queue) {
+// Submits the command buffer to the graphics queue and waits until the queue is idle; doesn't free the command buffer
+static void VulkanEndAndSubmitSingleUseCommandBuffer(Handle<CommandBuffer> handle) {
+    VkQueue              queue = g_vulkan_device.logical_device.graphics_queue;
+    VulkanCommandBuffer* buffer = VulkanResourceManagerApi::GetCommandBuffer(handle);
     KRAFT_VK_CHECK(vkEndCommandBuffer(buffer->resource));
 
     // Create the submit info
@@ -950,7 +952,7 @@ static Handle<Buffer> CreateBuffer(const BufferDescription& description) {
         vkMapMemory(device, output.memory, 0, VK_WHOLE_SIZE, 0, &ptr);
     }
 
-    return state->buffer_pool.Insert({.Size = actual_size, .Ptr = ptr}, output);
+    return state->buffer_pool.Insert({.size = actual_size, .ptr = ptr}, output);
 }
 
 static Handle<RenderPass> CreateRenderPass(const RenderPassDescription& description) {
@@ -1502,11 +1504,11 @@ static u8* GetBufferData(Handle<Buffer> handle) {
     VulkanBuffer* gpu_buffer = state->buffer_pool.Get(handle);
 
     // Map the buffer first if it not mapped yet
-    if (!buffer->Ptr) {
-        KRAFT_VK_CHECK(vkMapMemory(device, gpu_buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->Ptr));
+    if (!buffer->ptr) {
+        KRAFT_VK_CHECK(vkMapMemory(device, gpu_buffer->memory, 0, VK_WHOLE_SIZE, 0, &buffer->ptr));
     }
 
-    return (u8*)buffer->Ptr;
+    return (u8*)buffer->ptr;
 }
 
 static u64 GetBufferDeviceAddress(Handle<Buffer> handle) {
@@ -1515,14 +1517,13 @@ static u64 GetBufferDeviceAddress(Handle<Buffer> handle) {
 }
 
 static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 buffer_offset) {
-    Texture* metadata = state->texture_pool.GetAuxiliaryData(texture);
-    KASSERT(metadata);
+    if (!TextureFits(&state->texture_pool, texture, BytesAfter(&state->buffer_pool, buffer, buffer_offset))) {
+        return false;
+    }
 
+    Texture*       metadata = state->texture_pool.GetAuxiliaryData(texture);
     VulkanTexture* gpu_texture = state->texture_pool.Get(texture);
-    KASSERT(gpu_texture);
-
-    VulkanBuffer* gpu_buffer = state->buffer_pool.Get(buffer);
-    KASSERT(gpu_buffer);
+    VulkanBuffer*  gpu_buffer = state->buffer_pool.Get(buffer);
 
     // Allocate a single use command buffer
     Handle<CommandBuffer> temp_cmd_buffer = CreateCommandBuffer({
@@ -1536,7 +1537,7 @@ static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 bu
 
     // Default image layout is undefined, so make it transfer dst optimal
     // This will change the image layout to VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL
-    VulkanTransitionImageLayout(gpu_temp_cmd_buffer, gpu_texture->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VulkanTransitionImageLayout(temp_cmd_buffer, texture, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 
     // Copy the image pixels from the staging buffer to the image using the temp command buffer
     VkBufferImageCopy region = {};
@@ -1554,33 +1555,32 @@ static bool UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 bu
 
     // Transition the layout from VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL -> VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
     // so the image turns into a suitable format for the shader to read
-    VulkanTransitionImageLayout(gpu_temp_cmd_buffer, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    VulkanTransitionImageLayout(temp_cmd_buffer, texture, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     // End our temp command buffer
-    VulkanEndAndSubmitSingleUseCommandBuffer(gpu_temp_cmd_buffer->pool, gpu_temp_cmd_buffer, g_vulkan_device.logical_device.graphics_queue);
+    VulkanEndAndSubmitSingleUseCommandBuffer(temp_cmd_buffer);
     DestroyCommandBuffer(temp_cmd_buffer);
 
     return true;
 }
 
-static bool WriteTexture(Handle<Texture> texture, const void* pixels) {
-    Texture* metadata = state->texture_pool.GetAuxiliaryData(texture);
-    if (!metadata) {
-        KERROR("[WriteTexture]: The texture handle isn't valid");
+static bool WriteTexture(Handle<Texture> texture, const void* pixels, u64 size) {
+    if (!TextureFits(&state->texture_pool, texture, pixels ? size : UINT64_MAX)) {
         return false;
     }
 
     // UploadTexture waits for the copy, so frame memory is fine here
-    u64        size = (u64)metadata->width * (u64)metadata->height * metadata->channels;
-    BufferView staging = ResourceManager->CreateTempBuffer(size);
+    Texture*   metadata = state->texture_pool.GetAuxiliaryData(texture);
+    u64        texture_size = (u64)metadata->width * (u64)metadata->height * Format::PixelSize(metadata->format);
+    BufferView staging = ResourceManager->CreateTempBuffer(texture_size);
     if (!staging.Ptr) {
         return false;
     }
 
     if (pixels) {
-        MemCpy(staging.Ptr, pixels, size);
+        MemCpy(staging.Ptr, pixels, texture_size);
     } else {
-        MemZero(staging.Ptr, size);
+        MemZero(staging.Ptr, texture_size);
     }
 
     if (!UploadTexture(texture, staging.GPUBuffer, staging.Offset)) {
@@ -1592,15 +1592,12 @@ static bool WriteTexture(Handle<Texture> texture, const void* pixels) {
 }
 
 static bool UploadBuffer(const UploadBufferDescription& description) {
-    VulkanBuffer* src = state->buffer_pool.Get(description.SrcBuffer);
-    if (!src) {
+    if (!UploadFits(&state->buffer_pool, description)) {
         return false;
     }
 
-    VulkanBuffer* dst = state->buffer_pool.Get(description.DstBuffer);
-    if (!dst) {
-        return false;
-    }
+    VulkanBuffer* src = state->buffer_pool.Get(description.src_buffer);
+    VulkanBuffer* dst = state->buffer_pool.Get(description.dst_buffer);
 
     // Allocate a single use command buffer
     Handle<CommandBuffer> temp_cmd_buf = CreateCommandBuffer({
@@ -1613,12 +1610,12 @@ static bool UploadBuffer(const UploadBufferDescription& description) {
     VulkanCommandBuffer* gpu_temp_cmd_buf = state->cmd_buffer_pool.Get(temp_cmd_buf);
 
     VkBufferCopy buffer_copy_info = {};
-    buffer_copy_info.size = description.SrcSize;
-    buffer_copy_info.srcOffset = description.SrcOffset;
-    buffer_copy_info.dstOffset = description.DstOffset;
+    buffer_copy_info.size = description.size;
+    buffer_copy_info.srcOffset = description.src_offset;
+    buffer_copy_info.dstOffset = description.dst_offset;
 
     vkCmdCopyBuffer(gpu_temp_cmd_buf->resource, src->handle, dst->handle, 1, &buffer_copy_info);
-    VulkanEndAndSubmitSingleUseCommandBuffer(gpu_temp_cmd_buf->pool, gpu_temp_cmd_buf, g_vulkan_device.logical_device.graphics_queue);
+    VulkanEndAndSubmitSingleUseCommandBuffer(temp_cmd_buf);
     DestroyCommandBuffer(temp_cmd_buf);
 
     return true;
@@ -1627,9 +1624,8 @@ static bool UploadBuffer(const UploadBufferDescription& description) {
 static bool ReadTextureData(const ReadTextureDataDescription& description) {
     KASSERT(description.OutBuffer);
 
-    Texture* metadata = state->texture_pool.GetAuxiliaryData(description.SrcTexture);
-    u32      width_to_read, height_to_read, row_size;
-    if (!TextureAreaToRead(metadata, description, &width_to_read, &height_to_read, &row_size)) {
+    u32 width_to_read, height_to_read, row_size;
+    if (!TextureAreaToRead(&state->texture_pool, description, &width_to_read, &height_to_read, &row_size)) {
         return false;
     }
 
@@ -1639,6 +1635,7 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
         return false;
     }
 
+    Texture*       metadata = state->texture_pool.GetAuxiliaryData(description.SrcTexture);
     VulkanTexture* gpu_texture = state->texture_pool.Get(description.SrcTexture);
     VulkanBuffer*  gpu_buffer = state->buffer_pool.Get(staging_buffer.GPUBuffer);
 
@@ -1659,7 +1656,7 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
     }
 
     // VK_IMAGE_LAYOUT_UNDEFINED would let the driver throw the pixels away
-    VulkanTransitionImageLayout(gpu_temp_cmd_buf, gpu_texture->image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VulkanTransitionImageLayout(temp_cmd_buf, description.SrcTexture, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 
     VkBufferImageCopy region = {
         .bufferOffset = staging_buffer.Offset,
@@ -1688,9 +1685,9 @@ static bool ReadTextureData(const ReadTextureDataDescription& description) {
     vkCmdCopyImageToBuffer(gpu_temp_cmd_buf->resource, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gpu_buffer->handle, 1, &region);
 
     // Transition the image back to a "shader friendly" layout
-    VulkanTransitionImageLayout(gpu_temp_cmd_buf, gpu_texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    VulkanTransitionImageLayout(temp_cmd_buf, description.SrcTexture, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
-    VulkanEndAndSubmitSingleUseCommandBuffer(gpu_temp_cmd_buf->pool, gpu_temp_cmd_buf, g_vulkan_device.logical_device.graphics_queue);
+    VulkanEndAndSubmitSingleUseCommandBuffer(temp_cmd_buf);
     DestroyCommandBuffer(temp_cmd_buf);
 
     MemCpy(description.OutBuffer, staging_buffer.Ptr, staging_buffer_size);

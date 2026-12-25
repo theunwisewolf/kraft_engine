@@ -97,7 +97,8 @@ r::Handle<Texture> TextureSystem::AcquireTexture(String8 name, bool auto_release
     }
 
     // GPUs dont usually support 3 channel images, so we load with 4
-    desired_channels = (channels == 3) ? 4 : channels;
+    // Gray with alpha loads with 4 too, since there's no 2 channel format
+    desired_channels = (channels == 2 || channels == 3) ? 4 : channels;
 
     TempArena scratch = ScratchBegin(0, 0);
 
@@ -122,23 +123,24 @@ r::Handle<Texture> TextureSystem::AcquireTexture(String8 name, bool auto_release
             .format = FormatFromChannels(desired_channels),
             .usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
         },
-        texture_data
+        texture_data,
+        (u64)width * height * desired_channels
     );
 
     stbi_image_free(texture_data);
 
-    texture_system_state->cache[name] = TextureReference(handle, auto_release);
-
-    if (!handle.IsInvalid())
+    if (handle) {
+        texture_system_state->cache[name] = TextureReference(handle, auto_release);
         KDEBUG("[TextureSystem::AcquireTexture]: Acquired texture %S", name);
+    }
 
     ScratchEnd(scratch);
     return handle;
 }
 
-r::Handle<Texture> TextureSystem::AcquireTextureWithData(String8 name, u8* data, u32 width, u32 height, u32 channels) {
-    char debug_name[512] = {0};
-    MemCpy(debug_name, name.ptr, name.count);
+r::Handle<Texture> TextureSystem::AcquireTextureWithData(String8 name, const u8* data, u64 size, u32 width, u32 height, u32 channels) {
+    char debug_name[512];
+    StringCopyToBuffer(name, debug_name, sizeof(debug_name));
 
     r::Handle<Texture> resource = TextureSystem::CreateTextureWithData(
         {
@@ -147,7 +149,8 @@ r::Handle<Texture> TextureSystem::AcquireTextureWithData(String8 name, u8* data,
             .format = FormatFromChannels(channels),
             .usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
         },
-        data
+        data,
+        size
     );
 
     if (!resource.IsInvalid())
@@ -192,19 +195,18 @@ void TextureSystem::ReleaseTexture(r::Handle<Texture> handle) {
     // }
 }
 
-r::Handle<Texture> TextureSystem::CreateTextureWithData(r::TextureDescription description, const u8* data) {
+r::Handle<Texture> TextureSystem::CreateTextureWithData(r::TextureDescription description, const u8* data, u64 size) {
     description.usage |= r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST;
     r::Handle<Texture> handle = r::ResourceManager->CreateTexture(description);
 
     KASSERT(!handle.IsInvalid());
 
-    if (!r::ResourceManager->WriteTexture(handle, data)) {
-        KERROR("Texture upload failed");
-        // TODO (amn): Delete texture handle
-    } else {
-        texture_system_state->dirty_textures.Push(handle);
+    if (!r::ResourceManager->WriteTexture(handle, data, size)) {
+        r::ResourceManager->DestroyTexture(handle);
+        return r::Handle<Texture>::Invalid();
     }
 
+    texture_system_state->dirty_textures.Push(handle);
     return handle;
 }
 
@@ -298,20 +300,21 @@ static void _createDefaultTextures() {
     const i32 width = 256;
     const i32 height = 256;
     const i8 channels = 4;
-    kraft::BufferView TextureData = TextureSystem::CreateEmptyTexture(width, height, channels);
+    kraft::BufferView pixels = TextureSystem::CreateEmptyTexture(width, height, channels);
 
-    r::Handle<Texture> TextureResource = TextureSystem::CreateTextureWithData(
+    r::Handle<Texture> texture = TextureSystem::CreateTextureWithData(
         {
             .debug_name = "Default-Diffuse-Texture",
             .dimensions = {(f32)width, (f32)height, 1, (f32)channels},
             .format = r::Format::RGBA8_UNORM,
             .usage = r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_SRC | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_TRANSFER_DST | r::TextureUsageFlags::TEXTURE_USAGE_FLAGS_SAMPLED,
         },
-        TextureData.Memory
+        pixels.Memory,
+        pixels.Size
     );
 
-    texture_system_state->cache[KRAFT_DEFAULT_DIFFUSE_TEXTURE_NAME] = TextureReference(TextureResource, false);
-    Free((void*)TextureData.Memory, TextureData.Size, MEMORY_TAG_TEXTURE);
+    texture_system_state->cache[KRAFT_DEFAULT_DIFFUSE_TEXTURE_NAME] = TextureReference(texture, false);
+    Free((void*)pixels.Memory, pixels.Size, MEMORY_TAG_TEXTURE);
 }
 
 } // namespace kraft

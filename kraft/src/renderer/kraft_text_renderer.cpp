@@ -9,8 +9,7 @@
 namespace kraft {
 namespace r {
 
-FontAtlas LoadFontAtlas(ArenaAllocator* arena, u8* font_data, u64 font_data_size, f32 font_size)
-{
+FontAtlas LoadFontAtlas(ArenaAllocator* arena, u8* font_data, u64 font_data_size, f32 font_size) {
     TempArena      scratch = ScratchBegin(&arena, 1);
     stbtt_fontinfo font;
     stbtt_InitFont(&font, font_data, stbtt_GetFontOffsetForIndex(font_data, 0));
@@ -45,8 +44,7 @@ FontAtlas LoadFontAtlas(ArenaAllocator* arena, u8* font_data, u64 font_data_size
 
     f32 _x = 0.f;
     f32 _y = 0.f;
-    for (u32 i = 0; i < num_chars; i++)
-    {
+    for (u32 i = 0; i < num_chars; i++) {
         stbtt_GetPackedQuad(packed_characters, atlas.width, atlas.height, i, &_x, &_y, &aligned_quads[i], 0);
         atlas.glyphs[i].baseline_xoff_0 = packed_characters[i].xoff;
         atlas.glyphs[i].baseline_yoff_0 = packed_characters[i].yoff;
@@ -68,15 +66,13 @@ FontAtlas LoadFontAtlas(ArenaAllocator* arena, u8* font_data, u64 font_data_size
     atlas.font_scale = stbtt_ScaleForPixelHeight(&font, font_size);
     atlas.ascent = (f32)ascent;
     atlas.descent = (f32)descent;
-    atlas.bitmap =
-        TextureSystem::AcquireTextureWithData(String8Raw("bitmap"), packed_bitmap, atlas.width, atlas.height, 1);
+    atlas.bitmap = TextureSystem::AcquireTextureWithData(String8Raw("bitmap"), packed_bitmap, (u64)atlas.width * atlas.height, atlas.width, atlas.height, 1);
 
     ScratchEnd(scratch);
     return atlas;
 }
 
-r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat4f transform, Vec4f color)
-{
+r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat4f transform, Vec4f color) {
     TempArena    scratch = ScratchBegin(0, 0);
     r::Vertex2D* vertices = ArenaPushArray(scratch.arena, r::Vertex2D, 4 * text.count);
     u32*         indices = ArenaPushArray(scratch.arena, u32, 6 * text.count);
@@ -84,18 +80,15 @@ r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat
     f32 cursor_x = 0.0f;
     f32 cursor_y = 0.0f;
     f32 space_advance = atlas->glyphs[' ' - atlas->start_character].x_advance;
-    for (u32 i = 0; i < text.count; i++)
-    {
+    for (u32 i = 0; i < text.count; i++) {
         char character = text.ptr[i];
-        if (character == '\n')
-        {
+        if (character == '\n') {
             cursor_y -= atlas->ascent * atlas->font_scale;
             cursor_x = 0.f;
             continue;
         }
 
-        if (character == '\t')
-        {
+        if (character == '\t') {
             cursor_x += 4.0f * space_advance;
             continue;
         }
@@ -104,10 +97,8 @@ r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat
         FontGlyph glyph = atlas->glyphs[char_index];
 
         f32 kern_advance = 0.f;
-        if ((i + 1) < text.count)
-        {
-            kern_advance =
-                atlas->font_scale * stbtt_GetCodepointKernAdvance(&atlas->stb_font_info, text.ptr[i], text.ptr[i + 1]);
+        if ((i + 1) < text.count) {
+            kern_advance = atlas->font_scale * stbtt_GetCodepointKernAdvance(&atlas->stb_font_info, text.ptr[i], text.ptr[i + 1]);
         }
 
         // top-right
@@ -118,7 +109,7 @@ r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat
                     cursor_y - glyph.baseline_yoff_0,
                     0.f,
                 },
-            .UV = { glyph.u1, glyph.v0 },
+            .UV = {glyph.u1, glyph.v0},
             .Color = color,
         };
 
@@ -130,7 +121,7 @@ r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat
                     cursor_y - glyph.baseline_yoff_1,
                     0.f,
                 },
-            .UV = { glyph.u1, glyph.v1 },
+            .UV = {glyph.u1, glyph.v1},
             .Color = color,
         };
 
@@ -142,7 +133,7 @@ r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat
                     cursor_y - glyph.baseline_yoff_1,
                     0.f,
                 },
-            .UV = { glyph.u0, glyph.v1 },
+            .UV = {glyph.u0, glyph.v1},
             .Color = color,
         };
 
@@ -154,7 +145,7 @@ r::Renderable RenderText(Material* material, FontAtlas* atlas, String8 text, Mat
                     cursor_y - glyph.baseline_yoff_0,
                     0.f,
                 },
-            .UV = { glyph.u0, glyph.v0 },
+            .UV = {glyph.u0, glyph.v0},
             .Color = color,
         };
 

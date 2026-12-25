@@ -316,7 +316,7 @@ bool RendererInit(Window* window, const RendererConfig* config) {
 
     g_render.vertex_capacity = R_INITIAL_QUADS * 6;
     u8 white[4] = {255, 255, 255, 255};
-    g_render.white_texture = RendererCreateTexture(1, 1, white);
+    g_render.white_texture = RendererCreateTexture(1, 1, white, sizeof(white));
     KINFO("[render] %s, pipelines made in %.1f ms", g_render.device->ApiTitle(), (Platform::GetAbsoluteTime() - pipeline_start) * 1000.0);
     return true;
 }
@@ -418,7 +418,7 @@ static RTextureBinding* RBindTexture(r::Handle<Texture> texture) {
     return binding;
 }
 
-r::Handle<Texture> RendererCreateTexture(u32 width, u32 height, const void* pixels, r::Format::Enum format) {
+r::Handle<Texture> RendererCreateTexture(u32 width, u32 height, const void* pixels, u64 size, r::Format::Enum format) {
     bool                  coverage = format == r::Format::R8_UNORM;
     r::TextureDescription description = {
         .debug_name = coverage ? "Render2dCoverage" : "Render2dImage",
@@ -436,19 +436,19 @@ r::Handle<Texture> RendererCreateTexture(u32 width, u32 height, const void* pixe
     }
 
     r::Handle<Texture> texture = r::ResourceManager->CreateTexture(description);
-    if (!texture) {
+    if (!texture || !r::ResourceManager->WriteTexture(texture, pixels, size)) {
         KERROR("[render] A %ux%u texture couldn't be made", width, height);
-        return texture;
+        r::ResourceManager->DestroyTexture(texture);
+        return r::Handle<Texture>::Invalid();
     }
 
-    r::ResourceManager->WriteTexture(texture, pixels);
     RBindTexture(texture)->owned = true;
     return texture;
 }
 
-void RendererUpdateTexture(r::Handle<Texture> texture, const void* pixels) {
-    r::ResourceManager->WriteTexture(texture, pixels);
+bool RendererUpdateTexture(r::Handle<Texture> texture, const void* pixels, u64 size) {
     g_render.repaint_all = true;
+    return r::ResourceManager->WriteTexture(texture, pixels, size);
 }
 
 void RendererDestroyTexture(r::Handle<Texture> texture) {

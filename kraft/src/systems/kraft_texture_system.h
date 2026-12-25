@@ -18,10 +18,12 @@ void Init(u32 max_texture_count);
 void Shutdown();
 
 r::Handle<Texture> AcquireTexture(String8 name, bool auto_release = true);
-r::Handle<Texture> AcquireTextureWithData(String8 name, u8* data, u32 width, u32 height, u32 channels);
+// Creates a texture and fills it with `data`, which holds `size` bytes
+// Returns an invalid handle if that's less than the whole texture; see ResourceManager::WriteTexture
+r::Handle<Texture> AcquireTextureWithData(String8 name, const u8* data, u64 size, u32 width, u32 height, u32 channels);
 void ReleaseTexture(String8 name);
 void ReleaseTexture(r::Handle<Texture> handle);
-r::Handle<Texture> CreateTextureWithData(r::TextureDescription description, const u8* data);
+r::Handle<Texture> CreateTextureWithData(r::TextureDescription description, const u8* data, u64 size);
 kraft::BufferView CreateEmptyTexture(u32 width, u32 height, u8 channels);
 r::Handle<Texture> GetDefaultDiffuseTexture();
 Array<r::Handle<Texture>> GetDirtyTextures();

@@ -79,18 +79,21 @@ struct ResourceManager
 
     // Uploads data from the `Buffer` to the `Texture`
     // From buffer_offset on, the buffer has to hold the whole texture, packed as WriteTexture wants it
-    // The size isn't checked: if the buffer is too small, the GPU copies past its end
+    // Returns false if it doesn't, or if a handle isn't valid
+    // A temp buffer is part of a bigger one, so one made too small for the texture may not be noticed
     bool (*UploadTexture)(Handle<Texture> texture, Handle<Buffer> buffer, u64 buffer_offset) = 0;
 
     // Writes to an already created texture on the GPU
-    // `pixels` has to hold the whole texture: width * height * channels bytes, row by row from the top with no gaps; null fills it with zeros
-    // The size can't be checked: if `pixels` is smaller, this reads past its end, which crashes or puts garbage in the texture
+    // `pixels` has to hold the whole texture: width * height * Format::PixelSize bytes, row by row from the top with no gaps
+    // `size` is how many bytes `pixels` holds; if that's less than the whole texture, nothing is written
+    // Null pixels fill the texture with zeros, whatever `size` is
     // The pixels are copied, so they can be freed once this returns
-    // Returns false if the handle isn't valid or the upload fails
-    bool (*WriteTexture)(Handle<Texture> texture, const void* pixels) = 0;
+    // Returns false if `size` is too small, the handle isn't valid or the upload fails
+    bool (*WriteTexture)(Handle<Texture> texture, const void* pixels, u64 size) = 0;
 
     // Uploads raw buffer data to the GPU
-    // SrcSize bytes have to fit in both buffers after their offsets, which isn't checked
+    // `size` bytes have to fit in both buffers after their offsets
+    // Returns false without copying anything if they don't, or if a handle isn't valid
     bool (*UploadBuffer)(const UploadBufferDescription& description) = 0;
 
     // Reads a texture's pixels back into OutBuffer; waits for the GPU
@@ -98,6 +101,8 @@ struct ResourceManager
     // Returns false if OutBuffer is too small or the texture can't be read
     bool (*ReadTextureData)(const ReadTextureDataDescription& description) = 0;
 
+    // Null if the handle isn't valid
+    // Don't keep the pointers: making another texture or render pass can move what they point to
     Texture* (*GetTextureMetadata)(Handle<Texture> handle) = 0;
     RenderPass* (*GetRenderPassMetadata)(Handle<RenderPass> handle) = 0;
 

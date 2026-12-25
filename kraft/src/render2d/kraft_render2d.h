@@ -67,14 +67,15 @@ FrameCaptureStatus RendererTakeCapture(u8** out_pixels, u32* out_width, u32* out
 
 // Creates a texture and fills it with `pixels`
 // `pixels` has to hold width * height * 4 bytes, or width * height for R8_UNORM, row by row from the top with no gaps
-// The size can't be checked: if `pixels` is smaller, this reads past its end
+// `size` is how many bytes `pixels` holds
 // Use R8_UNORM for coverage, like glyphs and icons; it's drawn as white with the red channel as alpha
 // Textures made directly with the ResourceManager work too if they have TEXTURE_USAGE_FLAGS_SAMPLED, but call RendererRepaintAll after changing or destroying one
-// Returns an invalid handle on failure
-r::Handle<Texture> RendererCreateTexture(u32 width, u32 height, const void* pixels, r::Format::Enum format = r::Format::RGBA8_UNORM);
+// Returns an invalid handle if `size` is too small or the texture can't be made
+r::Handle<Texture> RendererCreateTexture(u32 width, u32 height, const void* pixels, u64 size, r::Format::Enum format = r::Format::RGBA8_UNORM);
 // Replaces all of a texture's pixels
-// `pixels` has to hold as many bytes as RendererCreateTexture needed; if it's smaller, this reads past its end
-void RendererUpdateTexture(r::Handle<Texture> texture, const void* pixels);
+// `pixels` has to hold as many bytes as RendererCreateTexture needed
+// Returns false and leaves the texture as it was if `size` is less than that
+bool RendererUpdateTexture(r::Handle<Texture> texture, const void* pixels, u64 size);
 // Destroys a texture; quads that still use it draw nothing
 // RendererShutdown destroys any textures that are left
 void RendererDestroyTexture(r::Handle<Texture> texture);

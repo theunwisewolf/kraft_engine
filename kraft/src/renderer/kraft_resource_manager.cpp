@@ -84,18 +84,64 @@ template <typename T> static Handle<TextureSampler> FindTextureSampler(const Poo
 }
 
 // Works out the area ReadTextureData reads: the whole texture when `description` doesn't give one
-// Returns false if the texture is null or OutBuffer is too small
-[[maybe_unused]] static bool TextureAreaToRead(const Texture* texture, const ReadTextureDataDescription& description, u32* out_width, u32* out_height, u32* out_row_size) {
+// Returns false if the texture's handle isn't valid or OutBuffer is too small
+template <typename T>
+static bool TextureAreaToRead(const Pool<T, Texture>* pool, const ReadTextureDataDescription& description, u32* out_width, u32* out_height, u32* out_row_size) {
+    const Texture* texture = pool->GetAuxiliaryData(description.SrcTexture);
     if (!texture) {
-        KERROR("[ReadTextureData]: The texture handle isn't valid");
+        KERROR("[TextureAreaToRead]: The texture handle isn't valid");
         return false;
     }
 
     *out_width = description.Width == 0 ? (u32)texture->width : description.Width;
     *out_height = description.Height == 0 ? (u32)texture->height : description.Height;
-    *out_row_size = *out_width * texture->channels;
+    *out_row_size = *out_width * Format::PixelSize(texture->format);
     if ((u64)*out_row_size * *out_height > description.OutBufferSize) {
         KERROR("[TextureAreaToRead]: %ux%u pixels don't fit in %u bytes", *out_width, *out_height, description.OutBufferSize);
+        return false;
+    }
+
+    return true;
+}
+
+// Checks that `size` bytes hold the whole texture
+// Returns false if they don't or the handle isn't valid
+template <typename T> static bool TextureFits(const Pool<T, Texture>* pool, Handle<Texture> handle, u64 size) {
+    const Texture* texture = pool->GetAuxiliaryData(handle);
+    if (!texture) {
+        KERROR("[TextureFits]: The texture handle isn't valid");
+        return false;
+    }
+
+    u64 texture_size = (u64)texture->width * (u64)texture->height * Format::PixelSize(texture->format);
+    if (size < texture_size) {
+        KERROR("[TextureFits]: %s takes %llu bytes, but there are only %llu to fill it with", texture->debug_name, texture_size, size);
+        return false;
+    }
+
+    return true;
+}
+
+// Returns how many bytes the buffer has from `offset` on, or 0 if the handle isn't valid
+template <typename T> static u64 BytesAfter(const Pool<T, Buffer>* pool, Handle<Buffer> handle, u64 offset) {
+    const Buffer* buffer = pool->GetAuxiliaryData(handle);
+    return buffer && offset < buffer->size ? buffer->size - offset : 0;
+}
+
+// Checks that UploadBuffer stays inside both buffers
+// Returns false if it doesn't or a handle isn't valid
+template <typename T> static bool UploadFits(const Pool<T, Buffer>* pool, const UploadBufferDescription& description) {
+    const Buffer* source = pool->GetAuxiliaryData(description.src_buffer);
+    const Buffer* destination = pool->GetAuxiliaryData(description.dst_buffer);
+    if (!source || !destination) {
+        KERROR("[UploadFits]: The %s buffer's handle isn't valid", source ? "destination" : "source");
+        return false;
+    }
+
+    u64 source_size = BytesAfter(pool, description.src_buffer, description.src_offset);
+    u64 destination_size = BytesAfter(pool, description.dst_buffer, description.dst_offset);
+    if (description.size > source_size || description.size > destination_size) {
+        KERROR("[UploadFits]: %llu bytes don't fit: after their offsets, the source has %llu and the destination %llu", description.size, source_size, destination_size);
         return false;
     }
 

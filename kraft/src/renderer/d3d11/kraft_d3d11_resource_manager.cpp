@@ -241,16 +241,15 @@ static Handle<TextureSampler> D3d11CreateTextureSampler(const TextureSamplerDesc
     return g_d3d11_resources->texture_sampler_pool.Insert(TextureSampler{.description = description}, output);
 }
 
-static bool D3d11WriteTexture(Handle<Texture> handle, const void* pixels) {
-    D3d11Texture* texture = g_d3d11_resources->texture_pool.Get(handle);
-    if (!texture) {
-        KERROR("[d3d11] WriteTexture: The texture handle isn't valid");
+static bool D3d11WriteTexture(Handle<Texture> handle, const void* pixels, u64 size) {
+    if (!TextureFits(&g_d3d11_resources->texture_pool, handle, pixels ? size : UINT64_MAX)) {
         return false;
     }
 
-    Texture*  metadata = g_d3d11_resources->texture_pool.GetAuxiliaryData(handle);
-    u32       row_size = (u32)metadata->width * metadata->channels;
-    TempArena scratch = ScratchBegin(nullptr, 0);
+    D3d11Texture* texture = g_d3d11_resources->texture_pool.Get(handle);
+    Texture*      metadata = g_d3d11_resources->texture_pool.GetAuxiliaryData(handle);
+    u32           row_size = (u32)metadata->width * Format::PixelSize(metadata->format);
+    TempArena     scratch = ScratchBegin(nullptr, 0);
     if (!pixels) {
         pixels = ArenaPushArray(scratch.arena, u8, (u64)row_size * (u64)metadata->height);
     }
@@ -291,7 +290,7 @@ static ID3D11Texture2D* D3d11CopyToReadable(ID3D11Texture2D* source, u32 x, u32 
 
 static bool D3d11ReadTextureData(const ReadTextureDataDescription& description) {
     u32 width, height, row_size;
-    if (!TextureAreaToRead(g_d3d11_resources->texture_pool.GetAuxiliaryData(description.SrcTexture), description, &width, &height, &row_size)) {
+    if (!TextureAreaToRead(&g_d3d11_resources->texture_pool, description, &width, &height, &row_size)) {
         return false;
     }
 
@@ -354,7 +353,7 @@ static Handle<Buffer> D3d11CreateBuffer(const BufferDescription& description) {
     }
 
     D3d11SetObjectName(output.buffer, description.DebugName);
-    return g_d3d11_resources->buffer_pool.Insert({.Size = description.Size}, output);
+    return g_d3d11_resources->buffer_pool.Insert({.size = description.Size}, output);
 }
 
 static void D3d11DestroyBuffer(Handle<Buffer> handle) {
@@ -368,7 +367,7 @@ static void D3d11UnmapBuffers() {
         D3d11Buffer* buffer = g_d3d11_resources->buffer_pool.Get(g_d3d11_resources->mapped_buffers[i]);
         if (buffer) {
             g_d3d11_device.context->Unmap(buffer->buffer, 0);
-            g_d3d11_resources->buffer_pool.GetAuxiliaryData(g_d3d11_resources->mapped_buffers[i])->Ptr = nullptr;
+            g_d3d11_resources->buffer_pool.GetAuxiliaryData(g_d3d11_resources->mapped_buffers[i])->ptr = nullptr;
         }
     }
 
@@ -386,8 +385,8 @@ static void D3d11UnmapBuffers() {
 static u8* D3d11GetBufferData(Handle<Buffer> handle) {
     D3d11Buffer* buffer = g_d3d11_resources->buffer_pool.Get(handle);
     Buffer*      metadata = g_d3d11_resources->buffer_pool.GetAuxiliaryData(handle);
-    if (!buffer || metadata->Ptr) {
-        return buffer ? (u8*)metadata->Ptr : nullptr;
+    if (!buffer || metadata->ptr) {
+        return buffer ? (u8*)metadata->ptr : nullptr;
     }
 
     if (g_d3d11_resources->mapped_buffer_count == KRAFT_D3D11_MAX_MAPPED_BUFFERS) {
@@ -404,33 +403,33 @@ static u8* D3d11GetBufferData(Handle<Buffer> handle) {
     D3D11_MAPPED_SUBRESOURCE mapped = {};
     HRESULT                  result = g_d3d11_device.context->Map(buffer->buffer, 0, mode, 0, &mapped);
     if (FAILED(result)) {
-        KERROR("[d3d11] A buffer of %llu bytes couldn't be mapped: 0x%08X", metadata->Size, (unsigned)result);
+        KERROR("[d3d11] A buffer of %llu bytes couldn't be mapped: 0x%08X", metadata->size, (unsigned)result);
         return nullptr;
     }
 
     buffer->mapped_frame = g_d3d11_resources->frame_number;
-    metadata->Ptr = mapped.pData;
+    metadata->ptr = mapped.pData;
     g_d3d11_resources->mapped_buffers[g_d3d11_resources->mapped_buffer_count++] = handle;
     return (u8*)mapped.pData;
 }
 
 static bool D3d11UploadBuffer(const UploadBufferDescription& description) {
-    D3d11Buffer* source = g_d3d11_resources->buffer_pool.Get(description.SrcBuffer);
-    D3d11Buffer* destination = g_d3d11_resources->buffer_pool.Get(description.DstBuffer);
-    if (!source || !destination) {
+    if (!UploadFits(&g_d3d11_resources->buffer_pool, description)) {
         return false;
     }
 
+    D3d11Buffer* source = g_d3d11_resources->buffer_pool.Get(description.src_buffer);
+    D3d11Buffer* destination = g_d3d11_resources->buffer_pool.Get(description.dst_buffer);
     D3d11UnmapBuffers();
-    D3D11_BOX box = {(UINT)description.SrcOffset, 0, 0, (UINT)(description.SrcOffset + description.SrcSize), 1, 1};
-    g_d3d11_device.context->CopySubresourceRegion(destination->buffer, 0, (UINT)description.DstOffset, 0, 0, source->buffer, 0, &box);
+    D3D11_BOX box = {(UINT)description.src_offset, 0, 0, (UINT)(description.src_offset + description.size), 1, 1};
+    g_d3d11_device.context->CopySubresourceRegion(destination->buffer, 0, (UINT)description.dst_offset, 0, 0, source->buffer, 0, &box);
     return true;
 }
 
 static bool D3d11UploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 buffer_offset) {
     // Direct3D 11 can't copy from a buffer to a texture, so go through the CPU
     u8* data = D3d11GetBufferData(buffer);
-    return data && D3d11WriteTexture(texture, data + buffer_offset);
+    return data && D3d11WriteTexture(texture, data + buffer_offset, BytesAfter(&g_d3d11_resources->buffer_pool, buffer, buffer_offset));
 }
 
 static BufferView D3d11AllocateFrameMemory(u64 size, u64 alignment, u64 usage) {

@@ -253,16 +253,15 @@ static Handle<TextureSampler> MetalCreateTextureSampler(const TextureSamplerDesc
     return g_metal_resources->texture_sampler_pool.Insert(TextureSampler{.description = description}, output);
 }
 
-static bool MetalWriteTexture(Handle<Texture> handle, const void* pixels) {
-    MetalTexture* texture = g_metal_resources->texture_pool.Get(handle);
-    if (!texture) {
-        KERROR("[metal] WriteTexture: The texture handle isn't valid");
+static bool MetalWriteTexture(Handle<Texture> handle, const void* pixels, u64 size) {
+    if (!TextureFits(&g_metal_resources->texture_pool, handle, pixels ? size : UINT64_MAX)) {
         return false;
     }
 
-    Texture*  metadata = g_metal_resources->texture_pool.GetAuxiliaryData(handle);
-    u64       row_size = (u64)metadata->width * metadata->channels;
-    TempArena scratch = ScratchBegin(nullptr, 0);
+    MetalTexture* texture = g_metal_resources->texture_pool.Get(handle);
+    Texture*      metadata = g_metal_resources->texture_pool.GetAuxiliaryData(handle);
+    u64           row_size = (u64)metadata->width * Format::PixelSize(metadata->format);
+    TempArena     scratch = ScratchBegin(nullptr, 0);
     if (!pixels) {
         pixels = ArenaPushArray(scratch.arena, u8, row_size * (u64)metadata->height);
     }
@@ -277,7 +276,7 @@ static bool MetalWriteTexture(Handle<Texture> handle, const void* pixels) {
 
 static bool MetalReadTextureData(const ReadTextureDataDescription& description) {
     u32 width, height, row_size;
-    if (!TextureAreaToRead(g_metal_resources->texture_pool.GetAuxiliaryData(description.SrcTexture), description, &width, &height, &row_size)) {
+    if (!TextureAreaToRead(&g_metal_resources->texture_pool, description, &width, &height, &row_size)) {
         return false;
     }
 
@@ -323,7 +322,7 @@ static Handle<Buffer> MetalCreateBuffer(const BufferDescription& description) {
     }
 
     void* contents = output.buffer.storageMode == MTLStorageModePrivate ? nullptr : output.buffer.contents;
-    return g_metal_resources->buffer_pool.Insert({.Size = description.Size, .Ptr = contents}, output);
+    return g_metal_resources->buffer_pool.Insert({.size = description.Size, .ptr = contents}, output);
 }
 
 static void MetalDestroyBuffer(Handle<Buffer> handle) {
@@ -333,25 +332,26 @@ static void MetalDestroyBuffer(Handle<Buffer> handle) {
 // Returns the buffer's address, or null if the CPU can't access it
 static u8* MetalGetBufferData(Handle<Buffer> handle) {
     Buffer* metadata = g_metal_resources->buffer_pool.GetAuxiliaryData(handle);
-    return metadata ? (u8*)metadata->Ptr : nullptr;
+    return metadata ? (u8*)metadata->ptr : nullptr;
 }
 
 static bool MetalUploadBuffer(const UploadBufferDescription& description) {
-    MetalBuffer* source = g_metal_resources->buffer_pool.Get(description.SrcBuffer);
-    MetalBuffer* destination = g_metal_resources->buffer_pool.Get(description.DstBuffer);
-    if (!source || !destination) {
+    if (!UploadFits(&g_metal_resources->buffer_pool, description)) {
         return false;
     }
 
+    MetalBuffer* source = g_metal_resources->buffer_pool.Get(description.src_buffer);
+    MetalBuffer* destination = g_metal_resources->buffer_pool.Get(description.dst_buffer);
     MetalCopyNow([&](id<MTLBlitCommandEncoder> blit) {
-        [blit copyFromBuffer:source->buffer sourceOffset:description.SrcOffset toBuffer:destination->buffer destinationOffset:description.DstOffset size:description.SrcSize];
+        [blit copyFromBuffer:source->buffer sourceOffset:description.src_offset toBuffer:destination->buffer destinationOffset:description.dst_offset size:description.size];
     });
+
     return true;
 }
 
 static bool MetalUploadTexture(Handle<Texture> texture, Handle<Buffer> buffer, u64 buffer_offset) {
     u8* data = MetalGetBufferData(buffer);
-    return data && MetalWriteTexture(texture, data + buffer_offset);
+    return data && MetalWriteTexture(texture, data + buffer_offset, BytesAfter(&g_metal_resources->buffer_pool, buffer, buffer_offset));
 }
 
 static BufferView MetalAllocateFrameMemory(u64 size, u64 alignment, u64 usage) {

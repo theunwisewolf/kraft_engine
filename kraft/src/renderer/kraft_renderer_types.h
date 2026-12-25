@@ -581,6 +581,25 @@ static const char* Strings[] = {
 static const char* String(Enum Value) {
     return (Value < Enum::Count ? Strings[(int)Value] : "Unsupported");
 }
+
+// Returns how many bytes one pixel takes in the pixels WriteTexture and ReadTextureData work with
+// For a format with stencil, that's the depth part alone
+static u32 PixelSize(Enum format) {
+    switch (format) {
+        case R8_UNORM:             return 1;
+        case D16_UNORM:
+        case D16_UNORM_S8_UINT:    return 2;
+        case RGB8_UNORM:
+        case BGR8_UNORM:           return 3;
+        case R32_SFLOAT:
+        case RGBA8_UNORM:
+        case BGRA8_UNORM:
+        case D32_SFLOAT:
+        case D24_UNORM_S8_UINT:
+        case D32_SFLOAT_S8_UINT:   return 4;
+        case Count:                return 0;
+    }
+}
 }; // namespace Format
 
 namespace TextureTiling {
@@ -940,8 +959,8 @@ struct BufferDescription
 
 struct Buffer
 {
-    u64   Size = 0;
-    void* Ptr = nullptr;
+    u64   size = 0;
+    void* ptr = nullptr;
 
     // TODO (amn): Figure out what other fields we need here
 };
@@ -1032,11 +1051,11 @@ struct CommandBufferDescription
 
 struct UploadBufferDescription
 {
-    Handle<Buffer> DstBuffer;
-    Handle<Buffer> SrcBuffer;
-    u64            SrcSize;
-    u64            DstOffset = 0;
-    u64            SrcOffset = 0;
+    Handle<Buffer> dst_buffer;
+    Handle<Buffer> src_buffer;
+    u64            size;
+    u64            dst_offset = 0;
+    u64            src_offset = 0;
 };
 
 struct ReadTextureDataDescription

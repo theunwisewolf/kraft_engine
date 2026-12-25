@@ -234,11 +234,11 @@ bool RendererFrontend::PrepareFrame() {
         {
             KRAFT_TIMING_STATS_BEGIN(material_upload_timer);
             ResourceManager->UploadBuffer({
-                .DstBuffer = renderer_data_internal.materials_gpu_buffer,
-                .SrcBuffer = staging.GPUBuffer,
-                .SrcSize = materials.count,
-                .DstOffset = 0,
-                .SrcOffset = staging.Offset,
+                .dst_buffer = renderer_data_internal.materials_gpu_buffer,
+                .src_buffer = staging.GPUBuffer,
+                .size = materials.count,
+                .dst_offset = 0,
+                .src_offset = staging.Offset,
             });
             KRAFT_TIMING_STATS_ACCUM(material_upload_timer, prepare_stats.material_upload_ms);
         }
@@ -457,11 +457,11 @@ static bool UploadToBuffer(Handle<Buffer> buffer, u32 offset, const void* data, 
 
     MemCpy(staging.Ptr, data, size);
     return ResourceManager->UploadBuffer({
-        .DstBuffer = buffer,
-        .SrcBuffer = staging.GPUBuffer,
-        .SrcSize = size,
-        .DstOffset = offset,
-        .SrcOffset = staging.Offset,
+        .dst_buffer = buffer,
+        .src_buffer = staging.GPUBuffer,
+        .size = size,
+        .dst_offset = offset,
+        .src_offset = staging.Offset,
     });
 }
 
