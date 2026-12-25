@@ -65,8 +65,7 @@ struct RendererDynamicGeometryStats
 struct RendererPrepareFrameStats
 {
     f64  total_ms = 0.0;
-    f64  resource_end_frame_ms = 0.0;
-    f64  backend_prepare_frame_ms = 0.0;
+    f64  begin_frame_ms = 0.0;
     f64  material_stage_memcpy_ms = 0.0;
     f64  material_upload_ms = 0.0;
     f64  texture_update_ms = 0.0;

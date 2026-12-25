@@ -55,11 +55,6 @@ static void MetalGraphicsShutdown() {
 }
 
 static bool MetalGraphicsInit(const GraphicsDeviceDescription* description) {
-    if (description->draw_overlay) {
-        KERROR("[metal] Only Vulkan can draw over the 3D renderer's frames");
-        return false;
-    }
-
     if (ResourceManager) {
         KERROR("[metal] Another renderer has already started a graphics API, and only one runs at a time");
         return false;
@@ -229,7 +224,6 @@ static bool MetalGraphicsEndFrame(FrameCapture* capture, const PixelRect* change
     g_metal_graphics.command_buffer = nil;
     [g_metal_graphics.frame_pool drain];
     g_metal_graphics.frame_pool = nil;
-    ResourceManager->EndFrame(0);
     return true;
 }
 
@@ -361,6 +355,8 @@ GraphicsDevice g_metal_graphics_device = {
     .EndFrame = MetalGraphicsEndFrame,
     .AbandonFrame = nullptr,
     .ReadFrame = nullptr,
+    .SetOverlay = nullptr,
+    .CurrentFrame = nullptr,
     .BeginDrawing = MetalGraphicsBeginDrawing,
     .EndDrawing = MetalGraphicsEndDrawing,
     .SetPipeline = MetalGraphicsSetPipeline,

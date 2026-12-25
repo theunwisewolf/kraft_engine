@@ -80,14 +80,7 @@ struct VulkanSwapchain
 
     // True between VulkanBeginSwapchainFrame and VulkanPresentSwapchainFrame
     bool recording;
-
-    // Called at the end of the 3D renderer's frame; render2d uses it to draw on top of the scene
-    void (*overlay)(void* user, VkCommandBuffer command_buffer);
-    void* overlay_user;
 };
-
-// For renderers that join the device; a surface can only have one swapchain
-static VulkanSwapchain* g_vulkan_surface_swapchain = nullptr;
 
 // During a drag the window changes size every few milliseconds, and the app can't rebuild the swapchain and draw a new frame that fast
 // So for a moment the window is, say, 1300×800 while the last frame shown is still 1280×720, Vulkan leaves it to the driver how to fit
@@ -350,7 +343,6 @@ static bool VulkanCreateSwapchain(const VulkanSwapchainDescription* description,
 
     // Showing the window sets this, but the swapchain is already the right size
     description->window->FramebufferResized = false;
-    g_vulkan_surface_swapchain = out;
     return true;
 }
 
@@ -374,10 +366,6 @@ static void VulkanDestroySwapchain(VulkanSwapchain* swapchain) {
         if (swapchain->command_buffers[i]) {
             ResourceManager->DestroyCommandBuffer(swapchain->command_buffers[i]);
         }
-    }
-
-    if (g_vulkan_surface_swapchain == swapchain) {
-        g_vulkan_surface_swapchain = nullptr;
     }
 
     *swapchain = {};

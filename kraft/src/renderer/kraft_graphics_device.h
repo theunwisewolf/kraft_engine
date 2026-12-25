@@ -38,10 +38,6 @@ struct GraphicsDeviceDescription
     String8       vulkan_driver_hint_path;
     // Initial size of the texture pool
     u32           texture_capacity;
-    // Set this to draw on top of the 3D renderer's frames instead of creating a device and swapchain; Vulkan only
-    // The 3D renderer calls it after its own drawing; do all the drawing in here, from BeginDrawing to EndDrawing
-    // gpu_preference, present_mode and allow_capture are ignored, since the 3D renderer already chose them
-    void (*draw_overlay)();
 };
 
 struct GraphicsFrame
@@ -90,7 +86,6 @@ struct GraphicsDevice
     // Returns false if the API or a GPU for it isn't available, so the caller can try another API
     bool (*Init)(const GraphicsDeviceDescription* description);
     // Shuts the API down and destroys everything the ResourceManager made
-    // An overlay only leaves the 3D renderer's device, so destroy its resources first
     void (*Shutdown)();
 
     // Blocks until the display is ready for another frame
@@ -113,6 +108,15 @@ struct GraphicsDevice
     // Call after EndDrawing; used to check that a partial redraw matches a full one
     // Only for supports_partial_redraw
     void (*ReadFrame)(FrameCapture* capture);
+
+    // Sets a function that draws on top of every frame, for a second renderer on the same window; Vulkan only
+    // EndFrame calls it before it shows the frame; do all the drawing in there, from BeginDrawing to EndDrawing
+    // Null stops it; do that before destroying what it draws with
+    // Returns false if nothing has started the API yet
+    bool (*SetOverlay)(void (*draw)());
+    // Gets the frame that BeginFrame started, for an overlay to fit its drawing to; Vulkan only
+    // Returns false between frames
+    bool (*CurrentFrame)(GraphicsFrame* out_frame);
 
     // Starts drawing into the frame or into textures, and clears them first
     // The viewport and scissor cover all of it; every texture has to be the same size

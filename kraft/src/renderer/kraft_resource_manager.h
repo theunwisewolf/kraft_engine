@@ -107,9 +107,9 @@ struct ResourceManager
     RenderPass* (*GetRenderPassMetadata)(Handle<RenderPass> handle) = 0;
 
     // Starts a frame slot, so the memory AllocateFrameMemory gave out the last time it was used can be reused
-    // Call once the GPU is done with the slot's last frame; GraphicsDevice::BeginFrame and VulkanBeginSwapchainFrame already do
+    // Also frees what was destroyed long enough ago that no frame in flight still uses it
+    // Call once the GPU is done with the slot's last frame; GraphicsDevice::BeginFrame already does
     void (*StartFrame)(u64 frame_slot) = 0;
-    void (*EndFrame)(u64 frame_number) = 0;
 
     void                             SetPhysicalDeviceFormatSpecs(const PhysicalDeviceFormatSpecs& specifications);
     const PhysicalDeviceFormatSpecs& GetPhysicalDeviceFormatSpecs() const;

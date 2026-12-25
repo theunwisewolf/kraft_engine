@@ -1705,13 +1705,7 @@ static RenderPass* GetRenderPassMetadata(Handle<RenderPass> handle) {
 
 static void StartFrame(u64 frame_slot) {
     FrameMemoryStartFrame(&state->frame_memory, frame_slot);
-}
 
-static BufferView AllocateFrameMemory(u64 size, u64 alignment, u64 usage) {
-    return FrameMemoryAllocate(&state->frame_memory, size, alignment, usage);
-}
-
-static void EndFrame(u64 frame_number) {
     // Render passes go first because they may refer to textures
     state->render_pass_pool.Cleanup(CleanupRenderPass);
     state->texture_pool.Cleanup(CleanupTexture);
@@ -1721,6 +1715,10 @@ static void EndFrame(u64 frame_number) {
     state->cmd_pool_pool.Cleanup(CleanupCommandPool);
     state->pipeline_pool.Cleanup(CleanupPipeline);
     state->bind_group_pool.Cleanup(CleanupBindGroup);
+}
+
+static BufferView AllocateFrameMemory(u64 size, u64 alignment, u64 usage) {
+    return FrameMemoryAllocate(&state->frame_memory, size, alignment, usage);
 }
 
 VulkanTexture* VulkanResourceManagerApi::GetTexture(Handle<Texture> handle) {
@@ -1801,7 +1799,6 @@ struct ResourceManager* CreateVulkanResourceManager(ArenaAllocator* arena, u32 t
     api->GetTextureMetadata = GetTextureMetadata;
     api->GetRenderPassMetadata = GetRenderPassMetadata;
     api->StartFrame = StartFrame;
-    api->EndFrame = EndFrame;
 
     return api;
 }

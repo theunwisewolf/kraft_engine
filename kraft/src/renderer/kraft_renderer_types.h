@@ -38,7 +38,6 @@ struct ShaderUniform;
 struct World;
 struct ArenaAllocator;
 struct RendererOptions;
-struct FrameCapture;
 
 namespace r {
 
@@ -48,7 +47,6 @@ struct Buffer;
 struct RenderSurface;
 struct BindGroup;
 struct Pipeline;
-struct GraphicsFrame;
 
 // Templated only for type-safety
 template <typename T> struct Handle
@@ -208,12 +206,6 @@ struct RendererBackend
     // Lowers options->msaa_samples to what the GPU supports
     bool (*Init)(ArenaAllocator* arena, RendererOptions* options);
     bool (*Shutdown)();
-    // Starts a frame at the window's current size
-    // Returns false if there's nothing to draw into, such as when the window is minimized; skip the frame then
-    bool (*BeginFrame)(GraphicsFrame* out_frame);
-    // Draws the overlay, submits the frame and shows it
-    // When capture isn't null, the frame is also read back into it; capture->pixels stays null when that fails
-    bool (*EndFrame)(FrameCapture* capture);
 };
 
 struct Vertex2D
@@ -586,18 +578,18 @@ static const char* String(Enum Value) {
 // For a format with stencil, that's the depth part alone
 static u32 PixelSize(Enum format) {
     switch (format) {
-        case R8_UNORM:             return 1;
+        case R8_UNORM:           return 1;
         case D16_UNORM:
-        case D16_UNORM_S8_UINT:    return 2;
+        case D16_UNORM_S8_UINT:  return 2;
         case RGB8_UNORM:
-        case BGR8_UNORM:           return 3;
+        case BGR8_UNORM:         return 3;
         case R32_SFLOAT:
         case RGBA8_UNORM:
         case BGRA8_UNORM:
         case D32_SFLOAT:
         case D24_UNORM_S8_UINT:
-        case D32_SFLOAT_S8_UINT:   return 4;
-        case Count:                return 0;
+        case D32_SFLOAT_S8_UINT: return 4;
+        case Count:              return 0;
     }
 }
 }; // namespace Format

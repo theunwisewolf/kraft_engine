@@ -405,8 +405,7 @@ static void DrawRendererFrameStatsTree(const char* label, const r::RendererFrame
 
         if (ImGui::TreeNode("PrepareFrame")) {
             DrawTimingStatLine("Total", stats.prepare_frame.total_ms);
-            DrawTimingStatLine("ResourceManager::EndFrame", stats.prepare_frame.resource_end_frame_ms);
-            DrawTimingStatLine("Backend PrepareFrame", stats.prepare_frame.backend_prepare_frame_ms);
+            DrawTimingStatLine("GraphicsDevice::BeginFrame", stats.prepare_frame.begin_frame_ms);
             DrawTimingStatLine("Material Staging MemCpy", stats.prepare_frame.material_stage_memcpy_ms);
             DrawTimingStatLine("Material Upload", stats.prepare_frame.material_upload_ms);
             DrawTimingStatLine("Texture Updates", stats.prepare_frame.texture_update_ms);

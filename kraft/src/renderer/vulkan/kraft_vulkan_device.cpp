@@ -105,8 +105,6 @@ struct VulkanDevice
     char                   gpu_name[160];
     // For the main thread
     Handle<CommandPool>    graphics_command_pool;
-    // Goes up when a second renderer joins, such as render2d for an overlay; the device is destroyed when the last one leaves
-    u32                    user_count;
 
 #ifdef KRAFT_RENDERER_DEBUG
     VkDebugUtilsMessengerEXT debug_messenger;
@@ -516,7 +514,6 @@ static bool VulkanSelectPhysicalDevice(const VulkanDeviceDescription* descriptio
 //
 
 // Creates the instance, surface, device and ResourceManager
-// The first renderer on a window calls this; a second one, such as render2d drawing an overlay, adds itself to g_vulkan_device.user_count instead
 // `arena` has to live until VulkanDestroyDevice
 // Returns false if Vulkan isn't installed or no GPU is suitable; nothing needs cleaning up then
 static bool VulkanCreateDevice(ArenaAllocator* arena, const VulkanDeviceDescription* description) {
@@ -726,19 +723,12 @@ static bool VulkanCreateDevice(ArenaAllocator* arena, const VulkanDeviceDescript
         .Flags = COMMAND_POOL_CREATE_FLAGS_RESET_COMMAND_BUFFER_BIT,
     });
 
-    g_vulkan_device.user_count = 1;
     return true;
 }
 
-// Destroys the device once the last renderer using it calls this
+// Destroys the device and everything the ResourceManager made
 // Call after destroying your own Vulkan objects
 static void VulkanDestroyDevice() {
-    KASSERT(g_vulkan_device.user_count > 0);
-    g_vulkan_device.user_count--;
-    if (g_vulkan_device.user_count > 0) {
-        return;
-    }
-
     vkDeviceWaitIdle(g_vulkan_device.logical_device.handle);
 
     ResourceManager->Clear();

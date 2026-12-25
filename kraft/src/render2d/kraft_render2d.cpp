@@ -233,23 +233,11 @@ static r::Handle<r::Pipeline> RCreateQuadPipeline(const char* debug_name, r::Pip
 static void RDrawOverlay();
 
 bool RendererInit(Window* window, const RendererConfig* config) {
-#if !defined(KRAFT_PLATFORM_WINDOWS) || defined(KRAFT_NO_VULKAN)
-    if (config->overlay) {
-        KERROR("[render] Drawing over the 3D renderer takes Vulkan, which only Windows builds without KRAFT_NO_VULKAN have");
-        return false;
-    }
-#endif
-
 #if defined(KRAFT_PLATFORM_WINDOWS) && !defined(KRAFT_NO_VULKAN)
     r::GraphicsDevice* tried[2] = {&r::g_d3d11_graphics_device, &r::g_vulkan_graphics_device};
-    if (config->backend == RENDERER_BACKEND_TYPE_VULKAN || config->overlay) {
+    if (config->backend == RENDERER_BACKEND_TYPE_VULKAN) {
         tried[0] = &r::g_vulkan_graphics_device;
         tried[1] = &r::g_d3d11_graphics_device;
-    }
-
-    // Only Vulkan supports overlays, and Direct3D can't share a window that already has a swapchain
-    if (config->overlay) {
-        tried[1] = nullptr;
     }
 #elif defined(KRAFT_PLATFORM_WINDOWS)
     if (config->backend == RENDERER_BACKEND_TYPE_VULKAN) {
@@ -263,6 +251,20 @@ bool RendererInit(Window* window, const RendererConfig* config) {
     r::GraphicsDevice* tried[1] = {&r::g_metal_graphics_device};
 #endif
 
+    if (config->overlay) {
+        // Use the API the 3D renderer started
+        for (r::GraphicsDevice* device : tried) {
+            if (device->SetOverlay && device->SetOverlay(RDrawOverlay)) {
+                g_render.device = device;
+            }
+        }
+
+        if (!g_render.device) {
+            KERROR("[render] There's no 3D renderer to draw over; it has to start before render2d, with Vulkan");
+            return false;
+        }
+    }
+
     r::GraphicsDeviceDescription description = {
         .window = window,
         .gpu_preference = config->gpu_preference,
@@ -271,13 +273,12 @@ bool RendererInit(Window* window, const RendererConfig* config) {
         .allow_capture = config->allow_capture,
         .vulkan_driver_hint_path = config->vulkan_driver_hint_path,
         .texture_capacity = R_INITIAL_TEXTURES,
-        .draw_overlay = config->overlay ? RDrawOverlay : nullptr,
     };
 
-    for (u32 index = 0; index < KRAFT_C_ARRAY_SIZE(tried) && tried[index] && !g_render.device; index++) {
+    for (u32 index = 0; index < KRAFT_C_ARRAY_SIZE(tried) && !g_render.device; index++) {
         if (tried[index]->Init(&description)) {
             g_render.device = tried[index];
-        } else if (index + 1 < KRAFT_C_ARRAY_SIZE(tried) && tried[index + 1]) {
+        } else if (index + 1 < KRAFT_C_ARRAY_SIZE(tried)) {
             KWARN("[render] %s could not start, trying %s", tried[index]->ApiTitle(), tried[index + 1]->ApiTitle());
         }
     }
@@ -309,8 +310,7 @@ bool RendererInit(Window* window, const RendererConfig* config) {
     }
 
     if (!g_render.pipeline || !g_render.coverage_pipeline) {
-        g_render.device->Shutdown();
-        g_render.device = nullptr;
+        RendererShutdown();
         return false;
     }
 
@@ -329,7 +329,7 @@ void RendererShutdown() {
 
     FrameCaptureFree(&g_render.capture);
     if (g_render.device) {
-        // An overlay's device belongs to the 3D renderer, so everything made here has to be destroyed here
+        // An overlay's device keeps running for the 3D renderer, so everything made here has to be destroyed here
         // Samplers can't be destroyed; they go away with the device
         for (u32 index = 0; index < g_render.binding_capacity; index++) {
             RTextureBinding* binding = &g_render.bindings[index];
@@ -347,7 +347,11 @@ void RendererShutdown() {
         }
 
         r::ResourceManager->DestroyPipeline(g_render.pipeline);
-        g_render.device->Shutdown();
+        if (g_render.overlay) {
+            g_render.device->SetOverlay(nullptr);
+        } else {
+            g_render.device->Shutdown();
+        }
     }
 
     if (g_render.bindings) {
@@ -587,8 +591,10 @@ bool RendererBeginFrame(Vec4f clear_color) {
     g_render.vertex_wanted = 0;
     g_render.overlay_pending = false;
 
+    // The 3D renderer starts an overlay's frames
     r::GraphicsFrame frame = {};
-    if (!g_render.device->BeginFrame(&frame)) {
+    bool             started = g_render.overlay ? g_render.device->CurrentFrame(&frame) : g_render.device->BeginFrame(&frame);
+    if (!started) {
         return false;
     }
 
@@ -949,7 +955,7 @@ static void RDrawFrame(const Vec4f* clear_color, const r::PixelRect* areas, u32 
     device->EndDrawing();
 }
 
-// Draws the frame's batches over the 3D renderer's frame, which calls this at its end
+// Draws the frame's batches over the 3D renderer's frame; the GraphicsDevice calls it at the end of every frame
 static void RDrawOverlay() {
     if (g_render.overlay_pending) {
         g_render.overlay_pending = false;
@@ -958,9 +964,16 @@ static void RDrawOverlay() {
 }
 
 b32 RendererEndFrame() {
+    g_render.frame_active = false;
+    if (g_render.overlay) {
+        // RDrawOverlay draws it when the 3D renderer ends its frame
+        g_render.overlay_pending = true;
+        g_render.frames_shown++;
+        return true;
+    }
+
     r::GraphicsDevice* device = g_render.device;
     FrameCapture*      capture = FrameCaptureWanted(&g_render.capture) ? &g_render.capture : nullptr;
-    g_render.frame_active = false;
 
     u64 tile_count = (u64)g_render.tile_columns * g_render.tile_rows;
     b32 all = g_render.repaint_all || !device->supports_partial_redraw;
@@ -990,9 +1003,7 @@ b32 RendererEndFrame() {
         repaint_count = RTileRects(g_render.shown_changed, repaint);
     }
 
-    if (g_render.overlay) {
-        g_render.overlay_pending = true;
-    } else if (all) {
+    if (all) {
         RDrawFrame(&g_render.clear_color, nullptr, 0);
     } else if (repaint_count > 0) {
         RDrawFrame(&g_render.clear_color, repaint, repaint_count);
@@ -1058,6 +1069,11 @@ void RendererRepaintAll() {
 }
 
 void RendererCaptureNextFrame() {
+    if (g_render.overlay) {
+        KWARN("[render] An overlay can't capture frames, since they're the 3D renderer's; capture them with that renderer");
+        return;
+    }
+
     FrameCaptureAsk(&g_render.capture);
 }
 

@@ -478,10 +478,6 @@ static void MetalDestroyPipeline(Handle<Pipeline> handle) {
 // Frames, and the ResourceManager itself
 //
 
-static void MetalStartResourceFrame(u64 frame_slot) {
-    FrameMemoryStartFrame(&g_metal_resources->frame_memory, frame_slot);
-}
-
 static void MetalCleanupTexture(MetalTexture* texture) {
     MetalRelease(&texture->texture);
 }
@@ -505,8 +501,8 @@ static void MetalCleanupPipeline(MetalPipeline* pipeline) {
     MetalRelease(&pipeline->state);
 }
 
-static void MetalEndResourceFrame(u64 frame_number) {
-    (void)frame_number;
+static void MetalStartResourceFrame(u64 frame_slot) {
+    FrameMemoryStartFrame(&g_metal_resources->frame_memory, frame_slot);
     g_metal_resources->texture_pool.Cleanup(MetalCleanupTexture);
     g_metal_resources->buffer_pool.Cleanup(MetalCleanupBuffer);
     g_metal_resources->bind_group_pool.Cleanup(MetalCleanupBindGroup);
@@ -548,7 +544,6 @@ static struct ResourceManager* MetalCreateResourceManager(ArenaAllocator* arena,
     api->ReadTextureData = MetalReadTextureData;
     api->GetTextureMetadata = MetalGetTextureMetadata;
     api->StartFrame = MetalStartResourceFrame;
-    api->EndFrame = MetalEndResourceFrame;
     return api;
 }
 

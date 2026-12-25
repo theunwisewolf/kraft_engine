@@ -573,11 +573,6 @@ static void D3d11DestroyPipeline(Handle<Pipeline> handle) {
 // Frames, and the ResourceManager itself
 //
 
-static void D3d11StartResourceFrame(u64 frame_slot) {
-    g_d3d11_resources->frame_number++;
-    FrameMemoryStartFrame(&g_d3d11_resources->frame_memory, frame_slot);
-}
-
 static void D3d11CleanupTexture(D3d11Texture* texture) {
     D3d11Release(&texture->view);
     D3d11Release(&texture->texture);
@@ -598,8 +593,9 @@ static void D3d11CleanupBindGroup(D3d11BindGroup* bind_group) {
     }
 }
 
-static void D3d11EndResourceFrame(u64 frame_number) {
-    (void)frame_number;
+static void D3d11StartResourceFrame(u64 frame_slot) {
+    g_d3d11_resources->frame_number++;
+    FrameMemoryStartFrame(&g_d3d11_resources->frame_memory, frame_slot);
     g_d3d11_resources->texture_pool.Cleanup(D3d11CleanupTexture);
     g_d3d11_resources->buffer_pool.Cleanup(D3d11CleanupBuffer);
     g_d3d11_resources->bind_group_pool.Cleanup(D3d11CleanupBindGroup);
@@ -642,7 +638,6 @@ static struct ResourceManager* D3d11CreateResourceManager(ArenaAllocator* arena,
     api->ReadTextureData = D3d11ReadTextureData;
     api->GetTextureMetadata = D3d11GetTextureMetadata;
     api->StartFrame = D3d11StartResourceFrame;
-    api->EndFrame = D3d11EndResourceFrame;
     return api;
 }
 

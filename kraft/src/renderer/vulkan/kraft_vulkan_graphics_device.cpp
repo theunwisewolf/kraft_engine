@@ -6,22 +6,15 @@
 namespace kraft::r {
 
 // One frame in flight keeps input latency low
-// Overlays use the 3D renderer's frames instead
 #define KRAFT_VULKAN_GRAPHICS_FRAMES_IN_FLIGHT 1
 
 struct VulkanGraphics
 {
-    // Null for an overlay, which uses the 3D renderer's device
-    ArenaAllocator*  arena;
-    // Points to own_swapchain, or to the 3D renderer's for an overlay
-    VulkanSwapchain* swapchain;
-    VulkanSwapchain  own_swapchain;
-
-    // Null unless this is an overlay
+    ArenaAllocator* arena;
+    // The 3D renderer makes this itself, in VulkanRendererBackend::Init
+    VulkanSwapchain swapchain;
+    // Null when there's no overlay
     void (*draw_overlay)();
-    // The overlay's vertices are only valid in the frame slot they were made in
-    bool overlay_begun;
-    u32  overlay_frame;
 };
 
 static VulkanGraphics g_vulkan_graphics;
@@ -38,45 +31,16 @@ struct VulkanDrawing
     u32                sampled_target_count;
 };
 
-// Kept apart from g_vulkan_graphics because the 3D renderer draws with it too, and an overlay can come and go during its frames
 static VulkanDrawing g_vulkan_drawing;
 
-// Draws the overlay, if it began this frame; the 3D renderer calls it at the end of its frame
-static void VulkanGraphicsDrawOverlay(void* user, VkCommandBuffer command_buffer) {
-    (void)user;
-
-    // If the overlay skipped this frame, its vertices are from an older one and may have been overwritten
-    bool begun = g_vulkan_graphics.overlay_begun && g_vulkan_graphics.overlay_frame == g_vulkan_graphics.swapchain->frame;
-    g_vulkan_graphics.overlay_begun = false;
-    if (begun) {
-        g_vulkan_drawing.command_buffer = command_buffer;
-        g_vulkan_graphics.draw_overlay();
-        g_vulkan_drawing.command_buffer = VK_NULL_HANDLE;
-    }
+static void VulkanGraphicsShutdown() {
+    VulkanDestroySwapchain(&g_vulkan_graphics.swapchain);
+    VulkanDestroyDevice();
+    DestroyArena(g_vulkan_graphics.arena);
+    g_vulkan_graphics = {};
 }
 
 static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
-    if (description->draw_overlay) {
-        VulkanSwapchain* host = g_vulkan_surface_swapchain;
-        if (!host) {
-            KERROR("[vk] There's no Vulkan renderer on the window to draw over");
-            return false;
-        }
-
-        if (host->overlay) {
-            KERROR("[vk] Something already draws over the window's frames");
-            return false;
-        }
-
-        g_vulkan_device.user_count++;
-        g_vulkan_graphics.swapchain = host;
-        g_vulkan_graphics.draw_overlay = description->draw_overlay;
-        host->overlay = VulkanGraphicsDrawOverlay;
-        host->overlay_user = nullptr;
-        KINFO("[vk] drawing over the frames of the Vulkan renderer on the window");
-        return true;
-    }
-
     if (ResourceManager) {
         KERROR("[vk] Another renderer has already started a graphics API, and only one runs at a time");
         return false;
@@ -128,12 +92,8 @@ static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
     };
 
     // Clean up on failure, so another API can use the window
-    g_vulkan_graphics.swapchain = &g_vulkan_graphics.own_swapchain;
-    if (!VulkanCreateSwapchain(&swapchain, g_vulkan_graphics.swapchain)) {
-        VulkanDestroySwapchain(g_vulkan_graphics.swapchain);
-        VulkanDestroyDevice();
-        DestroyArena(g_vulkan_graphics.arena);
-        g_vulkan_graphics = {};
+    if (!VulkanCreateSwapchain(&swapchain, &g_vulkan_graphics.swapchain)) {
+        VulkanGraphicsShutdown();
         return false;
     }
 
@@ -143,58 +103,37 @@ static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
         (swapchain_created - init_start) * 1000.0,
         (device_created - init_start) * 1000.0,
         (swapchain_created - device_created) * 1000.0,
-        g_vulkan_graphics.swapchain->extent.width,
-        g_vulkan_graphics.swapchain->extent.height,
-        g_vulkan_graphics.swapchain->image_count,
-        (int)g_vulkan_graphics.swapchain->present_mode
+        g_vulkan_graphics.swapchain.extent.width,
+        g_vulkan_graphics.swapchain.extent.height,
+        g_vulkan_graphics.swapchain.image_count,
+        (int)g_vulkan_graphics.swapchain.present_mode
     );
     return true;
 }
 
-static void VulkanGraphicsShutdown() {
-    if (!g_vulkan_graphics.swapchain) {
-        return;
-    }
-
-    vkDeviceWaitIdle(g_vulkan_device.logical_device.handle);
-    if (g_vulkan_graphics.draw_overlay) {
-        // The 3D renderer may have already destroyed its swapchain
-        if (g_vulkan_graphics.swapchain == g_vulkan_surface_swapchain) {
-            g_vulkan_graphics.swapchain->overlay = nullptr;
-        }
-    } else {
-        VulkanDestroySwapchain(g_vulkan_graphics.swapchain);
-    }
-
-    VulkanDestroyDevice();
-    if (g_vulkan_graphics.arena) {
-        DestroyArena(g_vulkan_graphics.arena);
-    }
-
-    g_vulkan_graphics = {};
-}
+#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+// In kraft_vulkan_backend.cpp
+static void DestroyFramebuffers();
+static void VulkanBeginRenderPass(const DrawingDescription& description, VkExtent2D extent);
+#endif
 
 static bool VulkanGraphicsBeginFrame(GraphicsFrame* out_frame) {
-    VulkanSwapchain* swapchain = g_vulkan_graphics.swapchain;
-    if (g_vulkan_graphics.draw_overlay) {
-        // The 3D renderer hasn't started a frame, so there's nothing to draw on
-        if (!swapchain->recording) {
-            return false;
-        }
-
-        g_vulkan_graphics.overlay_begun = true;
-        g_vulkan_graphics.overlay_frame = swapchain->frame;
-    } else {
-        bool resized = false;
-        if (!VulkanBeginSwapchainFrame(swapchain, &resized)) {
-            return false;
-        }
-
-        g_vulkan_drawing.command_buffer = VulkanResourceManagerApi::GetCommandBuffer(swapchain->command_buffers[swapchain->frame])->resource;
-        VulkanStartSwapchainDrawing(swapchain, g_vulkan_drawing.command_buffer);
+    VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
+    bool             resized = false;
+    if (!VulkanBeginSwapchainFrame(swapchain, &resized)) {
+        return false;
     }
 
-    *out_frame = {.width = swapchain->extent.width, .height = swapchain->extent.height};
+    g_vulkan_drawing.command_buffer = VulkanResourceManagerApi::GetCommandBuffer(swapchain->command_buffers[swapchain->frame])->resource;
+#if KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+    VulkanStartSwapchainDrawing(swapchain, g_vulkan_drawing.command_buffer);
+#else
+    if (resized) {
+        DestroyFramebuffers();
+    }
+#endif
+
+    *out_frame = {.width = swapchain->extent.width, .height = swapchain->extent.height, .fresh = resized};
     return true;
 }
 
@@ -202,19 +141,18 @@ static bool VulkanGraphicsEndFrame(FrameCapture* capture, const PixelRect* chang
     (void)changed;
     (void)changed_count;
 
-    VulkanSwapchain* swapchain = g_vulkan_graphics.swapchain;
-    if (g_vulkan_graphics.draw_overlay) {
-        if (capture) {
-            KWARN("[vk] An overlay can't capture frames, since they're the 3D renderer's; capture them with that renderer");
-            FrameCaptureFree(capture);
-        }
+    VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
+    VkCommandBuffer  command_buffer = g_vulkan_drawing.command_buffer;
 
-        return true;
+#if KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+    if (g_vulkan_graphics.draw_overlay) {
+        g_vulkan_graphics.draw_overlay();
     }
 
-    VkCommandBuffer command_buffer = g_vulkan_drawing.command_buffer;
     VulkanFinishSwapchainDrawing(swapchain, command_buffer);
+#endif
 
+    // Both ways of rendering leave the swapchain image in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR here
     Handle<Buffer> capture_buffer = capture ? VulkanRecordSwapchainCapture(swapchain, command_buffer) : Handle<Buffer>::Invalid();
     KRAFT_VK_CHECK(vkEndCommandBuffer(command_buffer));
     bool submitted = VulkanPresentSwapchainFrame(swapchain, &command_buffer, 1);
@@ -223,14 +161,23 @@ static bool VulkanGraphicsEndFrame(FrameCapture* capture, const PixelRect* chang
     }
 
     g_vulkan_drawing.command_buffer = VK_NULL_HANDLE;
-    ResourceManager->EndFrame(0);
     return submitted;
 }
 
-#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-// In kraft_vulkan_backend.cpp
-static void VulkanBeginRenderPass(const DrawingDescription& description, VkExtent2D extent);
-#endif
+static bool VulkanGraphicsSetOverlay(void (*draw)()) {
+    if (g_vulkan_device.instance == VK_NULL_HANDLE) {
+        return false;
+    }
+
+    g_vulkan_graphics.draw_overlay = draw;
+    return true;
+}
+
+static bool VulkanGraphicsCurrentFrame(GraphicsFrame* out_frame) {
+    const VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
+    *out_frame = {.width = swapchain->extent.width, .height = swapchain->extent.height};
+    return swapchain->recording;
+}
 
 static void VulkanGraphicsBeginDrawing(const DrawingDescription& description) {
     KASSERTM(!g_vulkan_drawing.started, "Call EndDrawing before drawing into something else");
@@ -242,7 +189,7 @@ static void VulkanGraphicsBeginDrawing(const DrawingDescription& description) {
     VkCommandBuffer command_buffer = g_vulkan_drawing.command_buffer;
     VkExtent2D      extent = {};
     if (description.into_frame) {
-        extent = g_vulkan_surface_swapchain->extent;
+        extent = g_vulkan_graphics.swapchain.extent;
     } else {
         Texture* target = ResourceManager->GetTextureMetadata(description.color ? description.color : description.depth);
         extent = {(u32)target->width, (u32)target->height};
@@ -254,7 +201,7 @@ static void VulkanGraphicsBeginDrawing(const DrawingDescription& description) {
     VkRenderingAttachmentInfo attachments[KRAFT_C_ARRAY_SIZE(textures)] = {};
 
     if (description.into_frame) {
-        VulkanSwapchain* swapchain = g_vulkan_surface_swapchain;
+        VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
         attachments[0] = {
             .sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO,
             .imageView = swapchain->image_views[swapchain->image_index],
@@ -445,11 +392,11 @@ static void VulkanGraphicsDrawIndexed(u32 index_count, u32 first_index) {
 }
 
 static Format::Enum VulkanGraphicsFrameFormat() {
-    return FromVulkanFormat(g_vulkan_graphics.swapchain->format.format);
+    return FromVulkanFormat(g_vulkan_graphics.swapchain.format.format);
 }
 
 static bool VulkanGraphicsIsVsynced() {
-    return g_vulkan_graphics.swapchain->present_mode == VK_PRESENT_MODE_FIFO_KHR;
+    return g_vulkan_graphics.swapchain.present_mode == VK_PRESENT_MODE_FIFO_KHR;
 }
 
 static const char* VulkanGraphicsGpuName() {
@@ -475,6 +422,8 @@ GraphicsDevice g_vulkan_graphics_device = {
     .EndFrame = VulkanGraphicsEndFrame,
     .AbandonFrame = nullptr,
     .ReadFrame = nullptr,
+    .SetOverlay = VulkanGraphicsSetOverlay,
+    .CurrentFrame = VulkanGraphicsCurrentFrame,
     .BeginDrawing = VulkanGraphicsBeginDrawing,
     .EndDrawing = VulkanGraphicsEndDrawing,
     .SetPipeline = VulkanGraphicsSetPipeline,

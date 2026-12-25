@@ -9,20 +9,16 @@ namespace kraft {
 
 struct RendererOptions;
 struct ArenaAllocator;
-struct FrameCapture;
 
 namespace r {
 
 struct VulkanContext;
-struct GraphicsFrame;
 struct GPUDevice;
 
 struct VulkanRendererBackend
 {
     static bool Init(ArenaAllocator* arena, RendererOptions* options);
     static bool Shutdown();
-    static bool BeginFrame(GraphicsFrame* out_frame);
-    static bool EndFrame(FrameCapture* capture);
 
     // Misc
     static VulkanContext* Context();

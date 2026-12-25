@@ -13,13 +13,12 @@ namespace kraft::r {
 struct VulkanContext
 {
     RendererOptions* options;
-    VulkanSwapchain  swapchain;
 
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    VulkanRenderPass  main_render_pass;
+    VulkanRenderPass main_render_pass;
     // One per swapchain image, with framebuffers_depth
-    VkFramebuffer     framebuffers[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
-    Handle<Texture>   framebuffers_depth;
+    VkFramebuffer    framebuffers[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
+    Handle<Texture>  framebuffers_depth;
 #endif
 };
 
@@ -41,7 +40,7 @@ void VulkanCreateRenderPass(VulkanContext* context, vec4 color, vec4 rect, f32 d
     VkAttachmentDescription attachment_descriptions[2] = {};
 
     VkAttachmentDescription color_attachment = {};
-    color_attachment.format = context->swapchain.format.format;
+    color_attachment.format = g_vulkan_graphics.swapchain.format.format;
     color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     color_attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -187,7 +186,7 @@ static void VulkanBeginRenderPass(const DrawingDescription& description, VkExten
     if (description.into_frame) {
         if (g_context.framebuffers_depth != description.depth) {
             DestroyFramebuffers();
-            VulkanSwapchain* swapchain = &g_context.swapchain;
+            VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
             for (u32 i = 0; i < swapchain->image_count; i++) {
                 VkImageView             attachments[] = {swapchain->image_views[i], VulkanResourceManagerApi::GetTexture(description.depth)->view};
                 VkFramebufferCreateInfo framebuffer_info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -204,7 +203,7 @@ static void VulkanBeginRenderPass(const DrawingDescription& description, VkExten
         }
 
         info.renderPass = g_context.main_render_pass.handle;
-        info.framebuffer = g_context.framebuffers[g_context.swapchain.image_index];
+        info.framebuffer = g_context.framebuffers[g_vulkan_graphics.swapchain.image_index];
     } else {
         VulkanRenderPass* render_pass = VulkanResourceManagerApi::GetRenderPass(description.render_pass);
         info.renderPass = render_pass->handle;
@@ -320,8 +319,9 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
         .swapchain_maintenance = renderer_options->present_one_to_one && VulkanSwapchainExtensionsEnabled(&swapchain_extensions),
     };
 
-    if (!VulkanCreateSwapchain(&swapchain_description, &g_context.swapchain)) {
-        VulkanDestroySwapchain(&g_context.swapchain);
+    VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
+    if (!VulkanCreateSwapchain(&swapchain_description, swapchain)) {
+        VulkanDestroySwapchain(swapchain);
         VulkanDestroyDevice();
         g_resource_manager = nullptr;
         g_context = {};
@@ -331,7 +331,7 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
 
     // After the swapchain exists, since its image format is chosen when it's created
     PhysicalDeviceFormatSpecs format_specs = {
-        .swapchain_format = FromVulkanFormat(g_context.swapchain.format.format),
+        .swapchain_format = FromVulkanFormat(swapchain->format.format),
         .depth_buffer_format = FromVulkanFormat(g_vulkan_device.physical_device.depth_buffer_format),
     };
 
@@ -340,7 +340,7 @@ bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* rendere
     }
 
     if (format_specs.swapchain_format == Format::Count) {
-        KFATAL("Unsupported swapchain image format %d", g_context.swapchain.format.format);
+        KFATAL("Unsupported swapchain image format %d", swapchain->format.format);
     }
 
     g_resource_manager->SetPhysicalDeviceFormatSpecs(format_specs);
@@ -377,57 +377,11 @@ bool VulkanRendererBackend::Shutdown() {
     vkDestroyRenderPass(g_vulkan_device.logical_device.handle, g_context.main_render_pass.handle, g_vulkan_device.allocation_callbacks);
 #endif
 
-    VulkanDestroySwapchain(&g_context.swapchain);
-
-    // Also destroys everything the ResourceManager made
+    VulkanDestroySwapchain(&g_vulkan_graphics.swapchain);
     VulkanDestroyDevice();
     g_resource_manager = nullptr;
 
     return true;
-}
-
-bool VulkanRendererBackend::BeginFrame(GraphicsFrame* out_frame) {
-    VulkanSwapchain* swapchain = &g_context.swapchain;
-    bool             resized = false;
-    if (!VulkanBeginSwapchainFrame(swapchain, &resized)) {
-        return false;
-    }
-
-    g_vulkan_drawing.command_buffer = VulkanResourceManagerApi::GetCommandBuffer(swapchain->command_buffers[swapchain->frame])->resource;
-#if KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    VulkanStartSwapchainDrawing(swapchain, g_vulkan_drawing.command_buffer);
-#else
-    if (resized) {
-        DestroyFramebuffers();
-    }
-#endif
-
-    *out_frame = {.width = swapchain->extent.width, .height = swapchain->extent.height};
-    return true;
-}
-
-bool VulkanRendererBackend::EndFrame(FrameCapture* capture) {
-    VulkanSwapchain* swapchain = &g_context.swapchain;
-    VkCommandBuffer  command_buffer = g_vulkan_drawing.command_buffer;
-
-#if KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    // render2d draws its overlay here
-    if (swapchain->overlay) {
-        swapchain->overlay(swapchain->overlay_user, command_buffer);
-    }
-
-    VulkanFinishSwapchainDrawing(swapchain, command_buffer);
-#endif
-
-    // Both ways of rendering leave the swapchain image in VK_IMAGE_LAYOUT_PRESENT_SRC_KHR here
-    Handle<Buffer> capture_buffer = capture ? VulkanRecordSwapchainCapture(swapchain, command_buffer) : Handle<Buffer>::Invalid();
-    KRAFT_VK_CHECK(vkEndCommandBuffer(command_buffer));
-    bool submitted = VulkanPresentSwapchainFrame(swapchain, &command_buffer, 1);
-    if (capture) {
-        VulkanFinishSwapchainCapture(swapchain, capture_buffer, submitted, capture);
-    }
-
-    return submitted;
 }
 
 } // namespace kraft::r

@@ -171,17 +171,11 @@ bool RendererFrontend::PrepareFrame() {
     KRAFT_TIMING_STATS_BEGIN(frame_timer);
     KRAFT_TIMING_STATS_BEGIN(prepare_timer);
 
-    {
-        KRAFT_TIMING_STATS_BEGIN(resource_end_frame_timer);
-        r::ResourceManager->EndFrame(0);
-        KRAFT_TIMING_STATS_ACCUM(resource_end_frame_timer, prepare_stats.resource_end_frame_ms);
-    }
-
     GraphicsFrame frame = {};
     {
-        KRAFT_TIMING_STATS_BEGIN(backend_prepare_frame_timer);
-        renderer_data_internal.frame_started = renderer_data_internal.backend->BeginFrame(&frame);
-        KRAFT_TIMING_STATS_ACCUM(backend_prepare_frame_timer, prepare_stats.backend_prepare_frame_ms);
+        KRAFT_TIMING_STATS_BEGIN(begin_frame_timer);
+        renderer_data_internal.frame_started = renderer_data_internal.device->BeginFrame(&frame);
+        KRAFT_TIMING_STATS_ACCUM(begin_frame_timer, prepare_stats.begin_frame_ms);
     }
 
     if (!renderer_data_internal.frame_started) {
@@ -330,7 +324,7 @@ void RendererFrontend::EndMainRenderpass() {
     KRAFT_TIMING_STATS_BEGIN(end_main_renderpass_timer);
     FrameCapture* capture = FrameCaptureWanted(&renderer_data_internal.capture) ? &renderer_data_internal.capture : nullptr;
     renderer_data_internal.device->EndDrawing();
-    renderer_data_internal.backend->EndFrame(capture);
+    renderer_data_internal.device->EndFrame(capture, nullptr, 0);
     if (capture) {
         FrameCaptureDrawn(capture);
     }
@@ -844,8 +838,6 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
     renderer_data_internal.device = &g_vulkan_graphics_device;
     renderer_data_internal.backend->Init = VulkanRendererBackend::Init;
     renderer_data_internal.backend->Shutdown = VulkanRendererBackend::Shutdown;
-    renderer_data_internal.backend->BeginFrame = VulkanRendererBackend::BeginFrame;
-    renderer_data_internal.backend->EndFrame = VulkanRendererBackend::EndFrame;
 
     if (!renderer_data_internal.backend->Init(renderer_data_internal.arena, g_Renderer->settings)) {
         KERROR("[CreateRendererFrontend]: The backend couldn't start");

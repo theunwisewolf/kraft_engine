@@ -76,8 +76,8 @@ bool Init() {
     init_info.PipelineCache = 0; // TODO: (amn) Pipeline cache
     init_info.DescriptorPool = ImGuiDescriptorPool;
     init_info.Subpass = 0;
-    init_info.MinImageCount = context->swapchain.image_count;
-    init_info.ImageCount = context->swapchain.image_count;
+    init_info.MinImageCount = g_vulkan_graphics.swapchain.image_count;
+    init_info.ImageCount = g_vulkan_graphics.swapchain.image_count;
     init_info.MSAASamples = (VkSampleCountFlagBits)context->options->msaa_samples;
     init_info.Allocator = g_vulkan_device.allocation_callbacks;
     init_info.CheckVkResultFn = CheckVkResult;
@@ -88,7 +88,7 @@ bool Init() {
 
     static const u64 color_format_count = 1;
     const VkFormat   color_formats[color_format_count] = {
-        context->swapchain.format.format,
+        g_vulkan_graphics.swapchain.format.format,
         // VK_FORMAT_A2B10G10R10_UNORM_PACK32, // HDR later
     };
 

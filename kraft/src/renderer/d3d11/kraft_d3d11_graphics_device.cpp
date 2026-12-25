@@ -72,11 +72,6 @@ static void D3d11GraphicsShutdown() {
 }
 
 static bool D3d11GraphicsInit(const GraphicsDeviceDescription* description) {
-    if (description->draw_overlay) {
-        KERROR("[d3d11] Only Vulkan can draw over the 3D renderer's frames");
-        return false;
-    }
-
     if (ResourceManager) {
         KERROR("[d3d11] Another renderer has already started a graphics API, and only one runs at a time");
         return false;
@@ -238,7 +233,6 @@ static void D3d11GraphicsReadFrame(FrameCapture* capture) {
 
 static void D3d11GraphicsFinishFrame() {
     D3d11UnmapBuffers();
-    ResourceManager->EndFrame(0);
 
 #if defined(KRAFT_DEBUG)
     // Log the debug layer's messages here, because it has no callback
@@ -454,6 +448,8 @@ GraphicsDevice g_d3d11_graphics_device = {
     .EndFrame = D3d11GraphicsEndFrame,
     .AbandonFrame = D3d11GraphicsAbandonFrame,
     .ReadFrame = D3d11GraphicsReadFrame,
+    .SetOverlay = nullptr,
+    .CurrentFrame = nullptr,
     .BeginDrawing = D3d11GraphicsBeginDrawing,
     .EndDrawing = D3d11GraphicsEndDrawing,
     .SetPipeline = D3d11GraphicsSetPipeline,

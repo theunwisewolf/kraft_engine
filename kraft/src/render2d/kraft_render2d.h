@@ -32,6 +32,7 @@ struct RendererConfig
     String8             vulkan_driver_hint_path = {};
     // Draws on top of the 3D renderer's frames, using its device and swapchain
     // Call RendererBeginFrame and RendererEndFrame between the 3D renderer's PrepareFrame and EndMainRenderpass
+    // Call RendererShutdown before the 3D renderer shuts down
     // Windows and Vulkan only; backend, gpu_preference, present_mode, allow_capture and vulkan_driver_hint_path are ignored
     bool                overlay = false;
 };
