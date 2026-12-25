@@ -1,7 +1,7 @@
 #pragma once
 
 #include <renderer/kraft_graphics_device.h>
-#include <renderer/vulkan/kraft_vulkan_swapchain.cpp>
+#include <renderer/vulkan/kraft_vulkan_resource_manager.cpp>
 
 // For KRAFT_ENABLE_VK_DYNAMIC_RENDERING=0, which draws with VkRenderPass and VkFramebuffer objects
 #if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
@@ -160,51 +160,6 @@ static void DestroyFramebuffers() {
     }
 
     g_vulkan_main_pass.framebuffers_depth = Handle<Texture>::Invalid();
-}
-
-static void VulkanBeginRenderPass(VkCommandBuffer command_buffer, const VulkanSwapchain* swapchain, const DrawingDescription& description, VkExtent2D extent) {
-    VkClearValue clear_values[32] = {};
-    if (description.clear_color) {
-        clear_values[0].color = {{description.clear_color->r, description.clear_color->g, description.clear_color->b, description.clear_color->a}};
-    }
-
-    VkRenderPassBeginInfo info = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    info.renderArea.extent = extent;
-    info.pClearValues = clear_values;
-    if (description.into_frame) {
-        if (g_vulkan_main_pass.framebuffers_depth != description.depth) {
-            DestroyFramebuffers();
-            for (u32 i = 0; i < swapchain->image_count; i++) {
-                VkImageView             attachments[] = {swapchain->image_views[i], VulkanResourceManagerApi::GetTexture(description.depth)->view};
-                VkFramebufferCreateInfo framebuffer_info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-                framebuffer_info.renderPass = g_vulkan_main_pass.render_pass.handle;
-                framebuffer_info.attachmentCount = KRAFT_C_ARRAY_SIZE(attachments);
-                framebuffer_info.pAttachments = attachments;
-                framebuffer_info.width = extent.width;
-                framebuffer_info.height = extent.height;
-                framebuffer_info.layers = 1;
-                KRAFT_VK_CHECK(vkCreateFramebuffer(g_vulkan_device.logical_device.handle, &framebuffer_info, g_vulkan_device.allocation_callbacks, &g_vulkan_main_pass.framebuffers[i]));
-            }
-
-            g_vulkan_main_pass.framebuffers_depth = description.depth;
-        }
-
-        info.renderPass = g_vulkan_main_pass.render_pass.handle;
-        info.framebuffer = g_vulkan_main_pass.framebuffers[swapchain->image_index];
-    } else {
-        VulkanRenderPass* render_pass = VulkanResourceManagerApi::GetRenderPass(description.render_pass);
-        info.renderPass = render_pass->handle;
-        info.framebuffer = render_pass->framebuffer.handle;
-    }
-
-    // The depth attachment is always the last one
-    u32 color_count = description.into_frame || description.color ? 1 : 0;
-    info.clearValueCount = color_count + (description.depth ? 1 : 0);
-    if (description.depth) {
-        clear_values[color_count].depthStencil = {1.0f, 0};
-    }
-
-    vkCmdBeginRenderPass(command_buffer, &info, VK_SUBPASS_CONTENTS_INLINE);
 }
 
 } // namespace kraft::r

@@ -92,7 +92,7 @@ struct RendererFrontendPrivate
     GraphicsDevice* device = nullptr;
     ArenaAllocator* arena;
     ArenaAllocator* frame_arena;
-    // False when the last PrepareFrame had nothing to draw into
+    // False when the last PrepareFrame had nothing to draw into; nothing can be recorded then
     bool            frame_started = false;
 
     // Its size and targets are the frame's
@@ -259,7 +259,7 @@ bool RendererFrontend::PrepareFrame() {
 }
 
 DynamicGeometryAllocation RendererFrontend::AllocateDynamicGeometry(u32 vertex_count, u32 vertex_stride, u32 index_count) {
-    KASSERTM(renderer_data_internal.frame_started, "Did you forget to call PrepareFrame?");
+    KASSERTM(this->stats_frame_counter > 0, "Did you forget to call Renderer.PrepareFrame()?");
 
     RendererDynamicGeometryStats& dynamic_stats = CurrentFrameStats().dynamic_geometry;
     KRAFT_TIMING_STATS_BEGIN(dynamic_alloc_timer);
@@ -424,15 +424,27 @@ void RendererFrontend::DestroyRenderPipeline(Shader* shader) {
 }
 
 void RendererFrontend::UseShader(const Shader* shader, u32 variant_index) {
+    if (!renderer_data_internal.frame_started) {
+        return;
+    }
+
     renderer_data_internal.device->SetPipeline(shader->pipelines[variant_index]);
 }
 
 void RendererFrontend::DrawGeometry(const GeometryDrawData& draw_data, Handle<Buffer> index_buffer) {
+    if (!renderer_data_internal.frame_started) {
+        return;
+    }
+
     renderer_data_internal.device->SetIndexBuffer({.GPUBuffer = index_buffer});
     renderer_data_internal.device->DrawIndexed(draw_data.IndexCount, draw_data.IndexBufferOffset / sizeof(u32));
 }
 
 void RendererFrontend::ApplyLocalShaderProperties(Shader* active_shader, void* data) {
+    if (!renderer_data_internal.frame_started) {
+        return;
+    }
+
     renderer_data_internal.device->SetConstants(data, sizeof(DrawConstants));
 }
 
@@ -626,7 +638,7 @@ Geometry* RendererFrontend::CreatePlaneGeometry(f32 uv_scale) {
 }
 
 void RenderSurface::Begin(ArenaAllocator* frame_arena, const GlobalShaderData& global_data) {
-    KASSERTM(renderer_data_internal.frame_started, "Did you forget to call Renderer.PrepareFrame()?");
+    KASSERTM(g_Renderer->stats_frame_counter > 0, "Did you forget to call Renderer.PrepareFrame()?");
     RendererFrameStats&   frame_stats = CurrentFrameStats();
     RendererSurfaceStats& surface_stats = frame_stats.surfaces;
     surface_stats.begin_count++;
@@ -693,6 +705,11 @@ RSFORCEINLINE int draw_less_than(void* element_a, void* element_b) {
 }
 
 void RenderSurface::End() {
+    if (!renderer_data_internal.frame_started) {
+        ShaderSystem::SetActiveVariant({});
+        return;
+    }
+
     RendererFrameStats&   frame_stats = CurrentFrameStats();
     RendererSurfaceStats& surface_stats = frame_stats.surfaces;
     surface_stats.end_count++;

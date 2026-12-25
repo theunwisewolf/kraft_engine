@@ -112,7 +112,10 @@ bool BeginFrame() {
 }
 
 bool EndFrame(ImDrawData* draw_data) {
-    ImGui_ImplVulkan_RenderDrawData(draw_data, g_vulkan_drawing.command_buffer);
+    // Null when no frame was started, such as when the window is minimized
+    if (g_vulkan_drawing.command_buffer) {
+        ImGui_ImplVulkan_RenderDrawData(draw_data, g_vulkan_drawing.command_buffer);
+    }
 
     return true;
 }

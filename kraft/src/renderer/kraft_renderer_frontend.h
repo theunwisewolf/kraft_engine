@@ -144,7 +144,8 @@ struct RendererFrontend
 
     void Init();
     // Starts a frame, and uploads the materials and textures that changed
-    // Returns false if there's nothing to draw into, such as when the window is minimized; skip the frame then
+    // Returns false if there's nothing to draw into, such as when the window is minimized
+    // Drawing does nothing then, until a PrepareFrame returns true, so an app can skip it
     bool PrepareFrame();
 
     RenderSurface* GetMainSurface();
