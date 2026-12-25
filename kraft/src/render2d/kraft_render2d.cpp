@@ -270,6 +270,7 @@ bool RendererInit(Window* window, const RendererConfig* config) {
         .gpu_preference = config->gpu_preference,
         .present_mode = config->present_mode,
         .enable_validation = config->enable_validation,
+        .present_one_to_one = true,
         .allow_capture = config->allow_capture,
         .vulkan_driver_hint_path = config->vulkan_driver_hint_path,
         .texture_capacity = R_INITIAL_TEXTURES,

@@ -1,35 +1,23 @@
-#include <vulkan/vulkan_core.h>
+#pragma once
 
-#include <volk/volk.h>
-#include <vulkan/vulkan.h>
+#include <renderer/kraft_graphics_device.h>
+#include <renderer/vulkan/kraft_vulkan_swapchain.cpp>
 
-#include <GLFW/glfw3.h>
-
-#include <kraft_includes.h>
-#include <kraft_types.h>
-
+// For KRAFT_ENABLE_VK_DYNAMIC_RENDERING=0, which draws with VkRenderPass and VkFramebuffer objects
+#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
 namespace kraft::r {
 
-struct VulkanContext
+struct VulkanMainPass
 {
-    RendererOptions* options;
-
-#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    VulkanRenderPass main_render_pass;
+    VulkanRenderPass render_pass;
     // One per swapchain image, with framebuffers_depth
     VkFramebuffer    framebuffers[KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES];
     Handle<Texture>  framebuffers_depth;
-#endif
 };
 
-static VulkanContext g_context = {};
+static VulkanMainPass g_vulkan_main_pass;
 
-#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-//
-// Render passes
-//
-
-void VulkanCreateRenderPass(VulkanContext* context, vec4 color, vec4 rect, f32 depth, u32 stencil, VulkanRenderPass* out, bool swapchain_target, const char* debug_name) {
+static void VulkanCreateRenderPass(VkFormat color_format, vec4 color, vec4 rect, f32 depth, u32 stencil, VulkanRenderPass* out, bool swapchain_target, const char* debug_name) {
     out->color = color;
     out->rect = rect;
     out->depth = depth;
@@ -40,7 +28,7 @@ void VulkanCreateRenderPass(VulkanContext* context, vec4 color, vec4 rect, f32 d
     VkAttachmentDescription attachment_descriptions[2] = {};
 
     VkAttachmentDescription color_attachment = {};
-    color_attachment.format = g_vulkan_graphics.swapchain.format.format;
+    color_attachment.format = color_format;
     color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     color_attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
@@ -166,15 +154,15 @@ void VulkanCreateRenderPass(VulkanContext* context, vec4 color, vec4 rect, f32 d
 
 // Destroys the main pass's framebuffers; BeginDrawing makes new ones
 static void DestroyFramebuffers() {
-    for (VkFramebuffer& framebuffer : g_context.framebuffers) {
+    for (VkFramebuffer& framebuffer : g_vulkan_main_pass.framebuffers) {
         vkDestroyFramebuffer(g_vulkan_device.logical_device.handle, framebuffer, g_vulkan_device.allocation_callbacks);
         framebuffer = VK_NULL_HANDLE;
     }
 
-    g_context.framebuffers_depth = Handle<Texture>::Invalid();
+    g_vulkan_main_pass.framebuffers_depth = Handle<Texture>::Invalid();
 }
 
-static void VulkanBeginRenderPass(const DrawingDescription& description, VkExtent2D extent) {
+static void VulkanBeginRenderPass(VkCommandBuffer command_buffer, const VulkanSwapchain* swapchain, const DrawingDescription& description, VkExtent2D extent) {
     VkClearValue clear_values[32] = {};
     if (description.clear_color) {
         clear_values[0].color = {{description.clear_color->r, description.clear_color->g, description.clear_color->b, description.clear_color->a}};
@@ -184,26 +172,25 @@ static void VulkanBeginRenderPass(const DrawingDescription& description, VkExten
     info.renderArea.extent = extent;
     info.pClearValues = clear_values;
     if (description.into_frame) {
-        if (g_context.framebuffers_depth != description.depth) {
+        if (g_vulkan_main_pass.framebuffers_depth != description.depth) {
             DestroyFramebuffers();
-            VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
             for (u32 i = 0; i < swapchain->image_count; i++) {
                 VkImageView             attachments[] = {swapchain->image_views[i], VulkanResourceManagerApi::GetTexture(description.depth)->view};
                 VkFramebufferCreateInfo framebuffer_info = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-                framebuffer_info.renderPass = g_context.main_render_pass.handle;
+                framebuffer_info.renderPass = g_vulkan_main_pass.render_pass.handle;
                 framebuffer_info.attachmentCount = KRAFT_C_ARRAY_SIZE(attachments);
                 framebuffer_info.pAttachments = attachments;
                 framebuffer_info.width = extent.width;
                 framebuffer_info.height = extent.height;
                 framebuffer_info.layers = 1;
-                KRAFT_VK_CHECK(vkCreateFramebuffer(g_vulkan_device.logical_device.handle, &framebuffer_info, g_vulkan_device.allocation_callbacks, &g_context.framebuffers[i]));
+                KRAFT_VK_CHECK(vkCreateFramebuffer(g_vulkan_device.logical_device.handle, &framebuffer_info, g_vulkan_device.allocation_callbacks, &g_vulkan_main_pass.framebuffers[i]));
             }
 
-            g_context.framebuffers_depth = description.depth;
+            g_vulkan_main_pass.framebuffers_depth = description.depth;
         }
 
-        info.renderPass = g_context.main_render_pass.handle;
-        info.framebuffer = g_context.framebuffers[g_vulkan_graphics.swapchain.image_index];
+        info.renderPass = g_vulkan_main_pass.render_pass.handle;
+        info.framebuffer = g_vulkan_main_pass.framebuffers[swapchain->image_index];
     } else {
         VulkanRenderPass* render_pass = VulkanResourceManagerApi::GetRenderPass(description.render_pass);
         info.renderPass = render_pass->handle;
@@ -217,171 +204,8 @@ static void VulkanBeginRenderPass(const DrawingDescription& description, VkExten
         clear_values[color_count].depthStencil = {1.0f, 0};
     }
 
-    vkCmdBeginRenderPass(g_vulkan_drawing.command_buffer, &info, VK_SUBPASS_CONTENTS_INLINE);
-}
-#endif
-
-//
-// Backend
-//
-
-static struct ResourceManager* g_resource_manager = nullptr;
-
-VulkanContext* VulkanRendererBackend::Context() {
-    return &g_context;
-}
-
-void VulkanRendererBackend::SetDeviceData(GPUDevice* device) {
-    VkPhysicalDeviceProperties* device_properties = &g_vulkan_device.physical_device.properties;
-    device->min_storage_buffer_alignment = device_properties->limits.minStorageBufferOffsetAlignment;
-    device->min_uniform_buffer_alignment = device_properties->limits.minUniformBufferOffsetAlignment;
-    device->supports_device_local_host_visible = g_vulkan_device.physical_device.supports_device_local_host_visible;
-}
-
-bool VulkanRendererBackend::Init(ArenaAllocator* arena, RendererOptions* renderer_options) {
-    g_context = VulkanContext{
-        .options = renderer_options,
-    };
-
-    Window* window = Platform::GetWindow();
-
-    // Bindless textures, buffer device addresses and dynamic rendering
-    VkPhysicalDeviceVulkan13Features features13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
-    features13.dynamicRendering = true;
-    features13.synchronization2 = true;
-
-    VkPhysicalDeviceVulkan12Features features12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
-    features12.pNext = &features13;
-    features12.descriptorIndexing = true;
-    features12.shaderSampledImageArrayNonUniformIndexing = true;
-    features12.descriptorBindingSampledImageUpdateAfterBind = true;
-    features12.descriptorBindingPartiallyBound = true;
-    features12.runtimeDescriptorArray = true;
-    features12.scalarBlockLayout = true;
-    features12.bufferDeviceAddress = true;
-
-    VkPhysicalDeviceVulkan11Features features11 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
-    features11.pNext = &features12;
-
-    VkPhysicalDeviceFeatures2 features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    features.pNext = &features11;
-    features.features.fragmentStoresAndAtomics = true;
-    features.features.samplerAnisotropy = true;
-
-    const char* device_extensions[] = {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME,
-    };
-
-    VulkanDeviceDescription device_description = {};
-    device_description.window = window;
-    device_description.api_version = VK_API_VERSION_1_3;
-    device_description.gpu_preference = renderer_options->gpu_preference;
-    device_description.gpu_driver_hint_path = renderer_options->gpu_driver_hint_path;
-    device_description.compute = true;
-    device_description.transfer = true;
-    device_description.depth_buffer = true;
-    device_description.device_extensions = device_extensions;
-    device_description.device_extension_count = KRAFT_C_ARRAY_SIZE(device_extensions);
-    device_description.features = &features;
-    // Wireframe and debug lines
-    device_description.optional_features.fillModeNonSolid = true;
-    device_description.optional_features.wideLines = true;
-#if defined(KRAFT_RENDERER_DEBUG)
-    device_description.enable_validation = true;
-#endif
-    // Texture handles are used as indices into the bindless array
-    device_description.texture_capacity = KRAFT_RENDERER__MAX_GLOBAL_TEXTURES;
-
-    // Only needed for present_one_to_one
-    VulkanSwapchainExtensions swapchain_extensions = {};
-    if (renderer_options->present_one_to_one) {
-        VulkanAskForSwapchainExtensions(&swapchain_extensions, &device_description);
-    }
-
-    if (!VulkanCreateDevice(arena, &device_description)) {
-        g_context = {};
-        return false;
-    }
-
-    g_resource_manager = ResourceManager;
-
-    //
-    // Create all rendering resources
-    //
-
-    VulkanSwapchainDescription swapchain_description = {
-        .window = window,
-        .present_mode = renderer_options->vsync ? VK_PRESENT_MODE_FIFO_KHR : VK_PRESENT_MODE_MAILBOX_KHR,
-        .format = VK_FORMAT_R8G8B8A8_UNORM,
-        .frames_in_flight = 2,
-        .allow_capture = renderer_options->allow_frame_capture,
-        .swapchain_maintenance = renderer_options->present_one_to_one && VulkanSwapchainExtensionsEnabled(&swapchain_extensions),
-    };
-
-    VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
-    if (!VulkanCreateSwapchain(&swapchain_description, swapchain)) {
-        VulkanDestroySwapchain(swapchain);
-        VulkanDestroyDevice();
-        g_resource_manager = nullptr;
-        g_context = {};
-
-        return false;
-    }
-
-    // After the swapchain exists, since its image format is chosen when it's created
-    PhysicalDeviceFormatSpecs format_specs = {
-        .swapchain_format = FromVulkanFormat(swapchain->format.format),
-        .depth_buffer_format = FromVulkanFormat(g_vulkan_device.physical_device.depth_buffer_format),
-    };
-
-    if (format_specs.depth_buffer_format == Format::Count) {
-        KFATAL("Unsupported depth buffer format %d", g_vulkan_device.physical_device.depth_buffer_format);
-    }
-
-    if (format_specs.swapchain_format == Format::Count) {
-        KFATAL("Unsupported swapchain image format %d", swapchain->format.format);
-    }
-
-    g_resource_manager->SetPhysicalDeviceFormatSpecs(format_specs);
-
-    // As many samples as the GPU supports, up to what was asked for
-    {
-        const VkPhysicalDeviceLimits& limits = g_vulkan_device.physical_device.properties.limits;
-        VkSampleCountFlags            supported = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts;
-        u8                            sample_count = 8;
-        while (sample_count > 1 && (sample_count > renderer_options->msaa_samples || !(supported & sample_count))) {
-            sample_count /= 2;
-        }
-
-        renderer_options->msaa_samples = sample_count;
-        if (sample_count > 1) {
-            KINFO("[VulkanRendererBackend::Init]: MSAA enabled with %dx samples", (int)sample_count);
-        }
-    }
-
-#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    VulkanCreateRenderPass(&g_context, {0.10f, 0.10f, 0.10f, 1.0f}, {}, 1.0f, 0, &g_context.main_render_pass, true, "MainRenderPass");
-#endif
-
-    KSUCCESS("[VulkanRendererBackend::Init]: Backend init success!");
-
-    return true;
-}
-
-bool VulkanRendererBackend::Shutdown() {
-    vkDeviceWaitIdle(g_vulkan_device.logical_device.handle);
-
-#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-    DestroyFramebuffers();
-    vkDestroyRenderPass(g_vulkan_device.logical_device.handle, g_context.main_render_pass.handle, g_vulkan_device.allocation_callbacks);
-#endif
-
-    VulkanDestroySwapchain(&g_vulkan_graphics.swapchain);
-    VulkanDestroyDevice();
-    g_resource_manager = nullptr;
-
-    return true;
+    vkCmdBeginRenderPass(command_buffer, &info, VK_SUBPASS_CONTENTS_INLINE);
 }
 
 } // namespace kraft::r
+#endif

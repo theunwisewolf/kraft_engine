@@ -89,12 +89,11 @@ static const u64 g_frame_data_usage = BUFFER_USAGE_FLAGS_STORAGE_BUFFER | BUFFER
 
 struct RendererFrontendPrivate
 {
-    RendererBackend* backend = nullptr;
-    GraphicsDevice*  device = nullptr;
-    ArenaAllocator*  arena;
-    ArenaAllocator*  frame_arena;
+    GraphicsDevice* device = nullptr;
+    ArenaAllocator* arena;
+    ArenaAllocator* frame_arena;
     // False when the last PrepareFrame had nothing to draw into
-    bool             frame_started = false;
+    bool            frame_started = false;
 
     // Its size and targets are the frame's
     RenderSurface main_surface;
@@ -187,8 +186,7 @@ bool RendererFrontend::PrepareFrame() {
     // Remake the main surface's targets when the frame's size changes
     RenderSurface& main_surface = renderer_data_internal.main_surface;
     if (frame.width != main_surface.width || frame.height != main_surface.height) {
-        const PhysicalDeviceFormatSpecs& formats = ResourceManager->GetPhysicalDeviceFormatSpecs();
-        TextureSampleCountFlags          sample_count = (TextureSampleCountFlags)this->settings->msaa_samples;
+        TextureSampleCountFlags sample_count = (TextureSampleCountFlags)this->settings->msaa_samples;
         main_surface.width = frame.width;
         main_surface.height = frame.height;
 
@@ -196,7 +194,7 @@ bool RendererFrontend::PrepareFrame() {
         main_surface.depth_pass = ResourceManager->CreateTexture({
             .debug_name = "MainDepth",
             .dimensions = {(f32)frame.width, (f32)frame.height, 1, 4},
-            .format = formats.depth_buffer_format,
+            .format = g_Device->depth_format,
             .usage = TEXTURE_USAGE_FLAGS_DEPTH_STENCIL_ATTACHMENT,
             .sample_count = sample_count,
         });
@@ -206,7 +204,7 @@ bool RendererFrontend::PrepareFrame() {
             main_surface.multisampled_color = ResourceManager->CreateTexture({
                 .debug_name = "MainMultisampledColor",
                 .dimensions = {(f32)frame.width, (f32)frame.height, 1, 4},
-                .format = formats.swapchain_format,
+                .format = renderer_data_internal.device->FrameFormat(),
                 .usage = TEXTURE_USAGE_FLAGS_COLOR_ATTACHMENT | TEXTURE_USAGE_FLAGS_TRANSIENT_ATTACHMENT,
                 .sample_count = sample_count,
             });
@@ -345,9 +343,8 @@ FrameCaptureStatus RendererFrontend::TakeCapture(u8** out_pixels, u32* out_width
 //
 
 void RendererFrontend::CreateRenderPipeline(Shader* shader) {
-    TempArena                        scratch = ScratchBegin(0, 0);
-    const shaderfx::ShaderEffect&    effect = shader->effect;
-    const PhysicalDeviceFormatSpecs& formats = ResourceManager->GetPhysicalDeviceFormatSpecs();
+    TempArena                     scratch = ScratchBegin(0, 0);
+    const shaderfx::ShaderEffect& effect = shader->effect;
 
     // Collect the shader's bindings by set and number
     const shaderfx::ResourceBinding*            resources[KRAFT_RENDERER_MAX_SETS][KRAFT_RENDERER_MAX_BINDINGS_PER_SET] = {};
@@ -401,8 +398,8 @@ void RendererFrontend::CreateRenderPipeline(Shader* shader) {
             .depth_write = render_state->z_write_enable,
             .blend = variant.has_color_output && render_state->blend_enable,
             .blend_state = render_state->blend_mode,
-            .color_format = variant.has_color_output ? formats.swapchain_format : Format::Count,
-            .depth_format = variant.has_depth_output ? formats.depth_buffer_format : Format::Count,
+            .color_format = variant.has_color_output ? renderer_data_internal.device->FrameFormat() : Format::Count,
+            .depth_format = variant.has_depth_output ? g_Device->depth_format : Format::Count,
             .sample_count = variant.msaa_samples > 0 ? (u32)variant.msaa_samples : (u32)this->settings->msaa_samples,
             .sets = sets,
             .set_count = set_count,
@@ -506,19 +503,18 @@ static Handle<RenderPass> CreateSurfaceRenderPass(const RenderSurface* surface) 
 #endif
 
 RenderSurface RendererFrontend::CreateRenderSurface(String8 name, u32 width, u32 height, bool has_color, bool has_depth, bool depth_sample) {
-    const PhysicalDeviceFormatSpecs& formats = ResourceManager->GetPhysicalDeviceFormatSpecs();
-    RenderSurface                    surface = {
-                           .debug_name = name,
-                           .variant_name = name,
-                           .width = width,
-                           .height = height,
+    RenderSurface surface = {
+        .debug_name = name,
+        .variant_name = name,
+        .width = width,
+        .height = height,
     };
 
     if (has_color) {
         surface.color_pass = ResourceManager->CreateTexture({
             .debug_name = "ColorPassTexture",
             .dimensions = {(f32)width, (f32)height, 1, 4},
-            .format = formats.swapchain_format,
+            .format = renderer_data_internal.device->FrameFormat(),
             .usage = TEXTURE_USAGE_FLAGS_COLOR_ATTACHMENT | TEXTURE_USAGE_FLAGS_SAMPLED,
         });
     }
@@ -527,7 +523,7 @@ RenderSurface RendererFrontend::CreateRenderSurface(String8 name, u32 width, u32
         surface.depth_pass = ResourceManager->CreateTexture({
             .debug_name = "DepthPassTexture",
             .dimensions = {(f32)width, (f32)height, 1, 4},
-            .format = formats.depth_buffer_format,
+            .format = g_Device->depth_format,
             .usage = (u64)TEXTURE_USAGE_FLAGS_DEPTH_STENCIL_ATTACHMENT | (depth_sample ? TEXTURE_USAGE_FLAGS_SAMPLED : 0),
         });
     }
@@ -829,18 +825,30 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
     });
 
     g_Renderer = ArenaPush(renderer_data_internal.arena, RendererFrontend);
-    renderer_data_internal.backend = ArenaPush(renderer_data_internal.arena, RendererBackend);
-    g_Device = ArenaPush(renderer_data_internal.arena, GPUDevice);
-
     g_Renderer->settings = ArenaPush(renderer_data_internal.arena, RendererOptions);
     MemCpy(g_Renderer->settings, opts, sizeof(RendererOptions));
 
     renderer_data_internal.device = &g_vulkan_graphics_device;
-    renderer_data_internal.backend->Init = VulkanRendererBackend::Init;
-    renderer_data_internal.backend->Shutdown = VulkanRendererBackend::Shutdown;
+    g_Device = &g_vulkan_graphics_device.gpu;
 
-    if (!renderer_data_internal.backend->Init(renderer_data_internal.arena, g_Renderer->settings)) {
-        KERROR("[CreateRendererFrontend]: The backend couldn't start");
+    GraphicsDeviceDescription description = {
+        .window = Platform::GetWindow(),
+        .gpu_preference = opts->gpu_preference,
+        .present_mode = opts->vsync ? 0u : 1u,
+#if defined(KRAFT_RENDERER_DEBUG)
+        .enable_validation = true,
+#endif
+        .frames_in_flight = 2,
+        .features_3d = true,
+        .present_one_to_one = opts->present_one_to_one,
+        .allow_capture = opts->allow_frame_capture,
+        .vulkan_driver_hint_path = opts->gpu_driver_hint_path,
+        // Texture handles are used as indices into the bindless array
+        .texture_capacity = KRAFT_RENDERER__MAX_GLOBAL_TEXTURES,
+    };
+
+    if (!renderer_data_internal.device->Init(&description)) {
+        KERROR("[CreateRendererFrontend]: The graphics API couldn't start");
 
         // So it can be called again
         DestroyArena(renderer_data_internal.arena);
@@ -850,7 +858,17 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
         return nullptr;
     }
 
-    VulkanRendererBackend::SetDeviceData(g_Device);
+    // As many samples as the GPU supports, up to what was asked for
+    u8 sample_count = 8;
+    while (sample_count > 1 && (sample_count > opts->msaa_samples || !(g_Device->sample_counts & sample_count))) {
+        sample_count /= 2;
+    }
+
+    g_Renderer->settings->msaa_samples = sample_count;
+    if (sample_count > 1) {
+        KINFO("[CreateRendererFrontend]: MSAA enabled with %dx samples", (int)sample_count);
+    }
+
     g_Renderer->Init();
 
     return g_Renderer;
@@ -858,8 +876,7 @@ RendererFrontend* CreateRendererFrontend(const RendererOptions* opts) {
 
 void DestroyRendererFrontend(RendererFrontend* instance) {
     FrameCaptureFree(&renderer_data_internal.capture);
-    renderer_data_internal.backend->Shutdown();
-    MemZero(renderer_data_internal.backend, sizeof(RendererBackend));
+    renderer_data_internal.device->Shutdown();
     DestroyArena(renderer_data_internal.arena);
 }
 

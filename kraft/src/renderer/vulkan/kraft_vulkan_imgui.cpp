@@ -12,7 +12,6 @@
 #include <platform/kraft_filesystem.h>
 #include <platform/kraft_platform.h>
 #include <platform/kraft_window.h>
-#include <renderer/vulkan/kraft_vulkan_backend.h>
 
 namespace kraft::r {
 
@@ -37,7 +36,6 @@ struct ImguiBackendState
 } State;
 
 bool Init() {
-    VulkanContext*       context = VulkanRendererBackend::Context();
     VkDescriptorPoolSize pool_sizes[] = {
         // { VK_DESCRIPTOR_TYPE_SAMPLER, 1000 },
         {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1000},
@@ -78,7 +76,7 @@ bool Init() {
     init_info.Subpass = 0;
     init_info.MinImageCount = g_vulkan_graphics.swapchain.image_count;
     init_info.ImageCount = g_vulkan_graphics.swapchain.image_count;
-    init_info.MSAASamples = (VkSampleCountFlagBits)context->options->msaa_samples;
+    init_info.MSAASamples = (VkSampleCountFlagBits)g_Renderer->settings->msaa_samples;
     init_info.Allocator = g_vulkan_device.allocation_callbacks;
     init_info.CheckVkResultFn = CheckVkResult;
 
@@ -98,7 +96,7 @@ bool Init() {
     rendering_create_info.depthAttachmentFormat = g_vulkan_device.physical_device.depth_buffer_format;
     init_info.PipelineRenderingCreateInfo = rendering_create_info;
 #else
-    init_info.RenderPass = context->main_render_pass.handle;
+    init_info.RenderPass = g_vulkan_main_pass.render_pass.handle;
 #endif
 
     ImGui_ImplVulkan_Init(&init_info);

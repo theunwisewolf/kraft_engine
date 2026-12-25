@@ -15,7 +15,6 @@ struct ShaderEffect;
 struct RenderPass;
 struct CommandBuffer;
 struct CommandPool;
-struct PhysicalDeviceFormatSpecs;
 struct BufferView;
 struct PipelineDescription;
 struct UploadBufferDescription;
@@ -110,9 +109,6 @@ struct ResourceManager
     // Also frees what was destroyed long enough ago that no frame in flight still uses it
     // Call once the GPU is done with the slot's last frame; GraphicsDevice::BeginFrame already does
     void (*StartFrame)(u64 frame_slot) = 0;
-
-    void                             SetPhysicalDeviceFormatSpecs(const PhysicalDeviceFormatSpecs& specifications);
-    const PhysicalDeviceFormatSpecs& GetPhysicalDeviceFormatSpecs() const;
 };
 
 extern struct ResourceManager* ResourceManager;

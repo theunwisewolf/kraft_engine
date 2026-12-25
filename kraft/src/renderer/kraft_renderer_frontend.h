@@ -21,7 +21,6 @@ namespace r {
 struct RenderSurface;
 struct ShaderEffect;
 struct GeometryDrawData;
-struct RendererBackend;
 struct Renderable;
 struct RenderPass;
 struct Buffer;

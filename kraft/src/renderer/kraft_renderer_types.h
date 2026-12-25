@@ -12,6 +12,9 @@
 // Frames the CPU can record ahead of the GPU; per-frame resources have this many copies
 #define KRAFT_RENDERER_MAX_FRAMES_IN_FLIGHT 3
 
+// Drivers usually make 2 to 4
+#define KRAFT_VULKAN_MAX_SWAPCHAIN_IMAGES 8
+
 // Most sets a pipeline can have, and bindings each of them can have
 #define KRAFT_RENDERER_MAX_SETS 8
 #define KRAFT_RENDERER_MAX_BINDINGS_PER_SET 16
@@ -199,13 +202,6 @@ struct RenderPacket
 {
     Mat4f ProjectionMatrix;
     Mat4f ViewMatrix;
-};
-
-struct RendererBackend
-{
-    // Lowers options->msaa_samples to what the GPU supports
-    bool (*Init)(ArenaAllocator* arena, RendererOptions* options);
-    bool (*Shutdown)();
 };
 
 struct Vertex2D
@@ -1062,17 +1058,15 @@ struct ReadTextureDataDescription
     u32                   Height = 0; // if 0, the entire image will be copied to the buffer
 };
 
-struct PhysicalDeviceFormatSpecs
-{
-    Format::Enum swapchain_format;
-    Format::Enum depth_buffer_format;
-};
-
 struct GPUDevice
 {
-    u64  min_uniform_buffer_alignment;
-    u64  min_storage_buffer_alignment;
-    bool supports_device_local_host_visible;
+    u64          min_uniform_buffer_alignment;
+    u64          min_storage_buffer_alignment;
+    bool         supports_device_local_host_visible;
+    // TextureSampleCountFlags that work for color and depth together
+    u32          sample_counts;
+    // Format::Count without GraphicsDeviceDescription::features_3d
+    Format::Enum depth_format;
 };
 
 struct RenderSurface

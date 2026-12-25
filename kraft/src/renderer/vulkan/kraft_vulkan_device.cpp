@@ -8,7 +8,6 @@
 #include <renderer/kraft_renderer_types.h>
 #include <renderer/kraft_resource_pool.inl>
 #include <renderer/kraft_resource_manager.h>
-#include <renderer/vulkan/kraft_vulkan_backend.h>
 
 #define KRAFT_VK_CHECK(expression)                                                                                                                                                                     \
     do {                                                                                                                                                                                               \
@@ -23,6 +22,10 @@
 #endif
 
 namespace kraft::r {
+
+// In kraft_vulkan_resource_manager.cpp
+struct ResourceManager* CreateVulkanResourceManager(ArenaAllocator* arena, u32 texture_capacity);
+void                    DestroyVulkanResourceManager(struct ResourceManager* resource_manager);
 
 struct VulkanQueueFamilyInfo
 {

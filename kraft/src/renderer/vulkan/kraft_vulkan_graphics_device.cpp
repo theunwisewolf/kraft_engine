@@ -1,17 +1,14 @@
 #pragma once
 
 #include <renderer/kraft_graphics_device.h>
+#include <renderer/vulkan/kraft_vulkan_render_pass.cpp>
 #include <renderer/vulkan/kraft_vulkan_swapchain.cpp>
 
 namespace kraft::r {
 
-// One frame in flight keeps input latency low
-#define KRAFT_VULKAN_GRAPHICS_FRAMES_IN_FLIGHT 1
-
 struct VulkanGraphics
 {
     ArenaAllocator* arena;
-    // The 3D renderer makes this itself, in VulkanRendererBackend::Init
     VulkanSwapchain swapchain;
     // Null when there's no overlay
     void (*draw_overlay)();
@@ -34,6 +31,13 @@ struct VulkanDrawing
 static VulkanDrawing g_vulkan_drawing;
 
 static void VulkanGraphicsShutdown() {
+#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+    vkDeviceWaitIdle(g_vulkan_device.logical_device.handle);
+    DestroyFramebuffers();
+    vkDestroyRenderPass(g_vulkan_device.logical_device.handle, g_vulkan_main_pass.render_pass.handle, g_vulkan_device.allocation_callbacks);
+    g_vulkan_main_pass = {};
+#endif
+
     VulkanDestroySwapchain(&g_vulkan_graphics.swapchain);
     VulkanDestroyDevice();
     DestroyArena(g_vulkan_graphics.arena);
@@ -49,29 +53,65 @@ static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
     f64 init_start = Platform::GetAbsoluteTime();
     g_vulkan_graphics.arena = CreateArena({.ChunkSize = KRAFT_SIZE_KB(256), .Alignment = 64});
 
-    const char* required_device_extensions[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
-
-    // The 3D renderer uses dynamic rendering too, so pipelines made for one work with the other
     // VulkanImageBarrier needs synchronization2
     VkPhysicalDeviceVulkan13Features features13 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     features13.dynamicRendering = true;
     features13.synchronization2 = true;
+    VkPhysicalDeviceVulkan12Features features12 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    features12.pNext = &features13;
     VkPhysicalDeviceFeatures2 features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    features.pNext = &features13;
+    features.pNext = &features12;
 
+    const char*             required_device_extensions[2] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME};
     VulkanDeviceDescription device = {};
     device.window = description->window;
     device.api_version = VK_API_VERSION_1_3;
     device.gpu_preference = description->gpu_preference;
     device.gpu_driver_hint_path = description->vulkan_driver_hint_path;
     device.device_extensions = required_device_extensions;
-    device.device_extension_count = KRAFT_C_ARRAY_SIZE(required_device_extensions);
+    device.device_extension_count = 1;
     device.features = &features;
     device.enable_validation = description->enable_validation;
     device.texture_capacity = description->texture_capacity;
 
-    VulkanSwapchainExtensions swapchain_extensions;
-    VulkanAskForSwapchainExtensions(&swapchain_extensions, &device);
+    if (description->features_3d) {
+        features12.descriptorIndexing = true;
+        features12.shaderSampledImageArrayNonUniformIndexing = true;
+        features12.descriptorBindingSampledImageUpdateAfterBind = true;
+        features12.descriptorBindingPartiallyBound = true;
+        features12.runtimeDescriptorArray = true;
+        features12.scalarBlockLayout = true;
+        features12.bufferDeviceAddress = true;
+        features.features.fragmentStoresAndAtomics = true;
+        features.features.samplerAnisotropy = true;
+        // Wireframe and debug lines
+        device.optional_features.fillModeNonSolid = true;
+        device.optional_features.wideLines = true;
+        required_device_extensions[device.device_extension_count++] = VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME;
+        device.compute = true;
+        device.transfer = true;
+        device.depth_buffer = true;
+    }
+
+    // One to one presenting needs VK_EXT_swapchain_maintenance1, which needs the two instance extensions
+    // VulkanCreateDevice says which ones the machine has
+    VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
+    VulkanOptionalExtension                          maintenance_instance_extensions[] = {
+        {.name = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME},
+        {.name = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, .instance_extension = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME},
+    };
+    VulkanOptionalExtension maintenance_extension = {
+        .name = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME,
+        .instance_extension = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
+        .features = &maintenance_features,
+    };
+    if (description->present_one_to_one) {
+        device.optional_instance_extensions = maintenance_instance_extensions;
+        device.optional_instance_extension_count = KRAFT_C_ARRAY_SIZE(maintenance_instance_extensions);
+        device.optional_device_extensions = &maintenance_extension;
+        device.optional_device_extension_count = 1;
+    }
+
     if (!VulkanCreateDevice(g_vulkan_graphics.arena, &device)) {
         DestroyArena(g_vulkan_graphics.arena);
         g_vulkan_graphics = {};
@@ -85,10 +125,9 @@ static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
         .present_mode = description->present_mode == 1   ? VK_PRESENT_MODE_MAILBOX_KHR
                         : description->present_mode == 2 ? VK_PRESENT_MODE_IMMEDIATE_KHR
                                                          : VK_PRESENT_MODE_FIFO_KHR,
-        .format = VK_FORMAT_B8G8R8A8_UNORM,
-        .frames_in_flight = KRAFT_VULKAN_GRAPHICS_FRAMES_IN_FLIGHT,
+        .frames_in_flight = description->frames_in_flight,
         .allow_capture = description->allow_capture,
-        .swapchain_maintenance = VulkanSwapchainExtensionsEnabled(&swapchain_extensions),
+        .swapchain_maintenance = maintenance_extension.enabled && maintenance_features.swapchainMaintenance1,
     };
 
     // Clean up on failure, so another API can use the window
@@ -96,6 +135,19 @@ static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
         VulkanGraphicsShutdown();
         return false;
     }
+
+#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
+    VulkanCreateRenderPass(g_vulkan_graphics.swapchain.format.format, {0.10f, 0.10f, 0.10f, 1.0f}, {}, 1.0f, 0, &g_vulkan_main_pass.render_pass, true, "MainRenderPass");
+#endif
+
+    const VkPhysicalDeviceLimits& limits = g_vulkan_device.physical_device.properties.limits;
+    g_vulkan_graphics_device.gpu = {
+        .min_uniform_buffer_alignment = limits.minUniformBufferOffsetAlignment,
+        .min_storage_buffer_alignment = limits.minStorageBufferOffsetAlignment,
+        .supports_device_local_host_visible = g_vulkan_device.physical_device.supports_device_local_host_visible,
+        .sample_counts = limits.framebufferColorSampleCounts & limits.framebufferDepthSampleCounts,
+        .depth_format = FromVulkanFormat(g_vulkan_device.physical_device.depth_buffer_format),
+    };
 
     f64 swapchain_created = Platform::GetAbsoluteTime();
     KINFO(
@@ -110,12 +162,6 @@ static bool VulkanGraphicsInit(const GraphicsDeviceDescription* description) {
     );
     return true;
 }
-
-#if !KRAFT_ENABLE_VK_DYNAMIC_RENDERING
-// In kraft_vulkan_backend.cpp
-static void DestroyFramebuffers();
-static void VulkanBeginRenderPass(const DrawingDescription& description, VkExtent2D extent);
-#endif
 
 static bool VulkanGraphicsBeginFrame(GraphicsFrame* out_frame) {
     VulkanSwapchain* swapchain = &g_vulkan_graphics.swapchain;
@@ -295,7 +341,7 @@ static void VulkanGraphicsBeginDrawing(const DrawingDescription& description) {
     };
     vkCmdBeginRendering(command_buffer, &rendering);
 #else
-    VulkanBeginRenderPass(description, extent);
+    VulkanBeginRenderPass(command_buffer, &g_vulkan_graphics.swapchain, description, extent);
 #endif
 
     VkViewport viewport = {0, 0, (f32)extent.width, (f32)extent.height, 0, 1};

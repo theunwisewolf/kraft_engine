@@ -4,43 +4,12 @@
 
 namespace kraft::r {
 
-struct VulkanSwapchainExtensions
-{
-    VulkanOptionalExtension                          instance_extensions[2];
-    VulkanOptionalExtension                          device_extensions[1];
-    // Filled in by VulkanCreateDevice
-    VkPhysicalDeviceSwapchainMaintenance1FeaturesEXT maintenance_features;
-};
-
-[[maybe_unused]] static void VulkanAskForSwapchainExtensions(VulkanSwapchainExtensions* extensions, VulkanDeviceDescription* description) {
-    *extensions = {};
-    extensions->instance_extensions[0] = {.name = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME};
-    extensions->instance_extensions[1] = {.name = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME, .instance_extension = VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME};
-    extensions->maintenance_features = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SWAPCHAIN_MAINTENANCE_1_FEATURES_EXT};
-    extensions->device_extensions[0] = {
-        .name = VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME,
-        .instance_extension = VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
-        .features = &extensions->maintenance_features,
-    };
-
-    description->optional_instance_extensions = extensions->instance_extensions;
-    description->optional_instance_extension_count = KRAFT_C_ARRAY_SIZE(extensions->instance_extensions);
-    description->optional_device_extensions = extensions->device_extensions;
-    description->optional_device_extension_count = KRAFT_C_ARRAY_SIZE(extensions->device_extensions);
-}
-
-[[maybe_unused]] static bool VulkanSwapchainExtensionsEnabled(const VulkanSwapchainExtensions* extensions) {
-    return extensions->device_extensions[0].enabled && extensions->maintenance_features.swapchainMaintenance1;
-}
-
 struct VulkanSwapchainDescription
 {
     // The swapchain follows its size
     Window*          window;
     // Falls back to FIFO, which is always supported
     VkPresentModeKHR present_mode;
-    // Falls back to the surface's first format
-    VkFormat         format;
     // Up to KRAFT_RENDERER_MAX_FRAMES_IN_FLIGHT; 1 has the lowest input latency
     u32              frames_in_flight;
     // Needed to read frames back; costs some driver optimizations
@@ -287,10 +256,10 @@ static bool VulkanCreateSwapchain(const VulkanSwapchainDescription* description,
     out->format = formats[0];
     if (format_count == 1 && formats[0].format == VK_FORMAT_UNDEFINED) {
         // The surface takes any format
-        out->format.format = description->format;
+        out->format.format = VK_FORMAT_B8G8R8A8_UNORM;
     } else {
         for (u32 i = 0; i < format_count; i++) {
-            if (formats[i].format == description->format && formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
+            if (formats[i].format == VK_FORMAT_B8G8R8A8_UNORM && formats[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) {
                 out->format = formats[i];
                 break;
             }
@@ -310,6 +279,11 @@ static bool VulkanCreateSwapchain(const VulkanSwapchainDescription* description,
     }
 
     ScratchEnd(scratch);
+
+    if (FromVulkanFormat(out->format.format) == Format::Count) {
+        KERROR("[VulkanCreateSwapchain]: The surface's format %d can't be drawn into with kraft", out->format.format);
+        return false;
+    }
 
     VkSurfaceCapabilitiesKHR capabilities;
     vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical_device, surface, &capabilities);

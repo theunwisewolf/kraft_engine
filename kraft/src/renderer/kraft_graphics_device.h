@@ -31,6 +31,15 @@ struct GraphicsDeviceDescription
     u32           present_mode;
     // Direct3D debug layer, Vulkan validation layer or Metal API validation, if installed
     bool          enable_validation;
+    // Frames the CPU can work on ahead of the GPU: 1 has the lowest input latency, 2 a higher frame rate
+    // Vulkan only; the others always have 1
+    u32           frames_in_flight = 1;
+    // Asks for a GPU with what the 3D renderer draws with: depth, bindless textures, push descriptors and buffer addresses
+    // Vulkan only
+    bool          features_3d;
+    // Stops frames from stretching while the window is resized, if the driver can; costs a little on every frame
+    // Vulkan only; Direct3D 11 and Metal always do this
+    bool          present_one_to_one;
     // Needed to read frames back in EndFrame; makes the swapchain images copyable, which costs some driver optimizations
     bool          allow_capture;
     // Windows and Vulkan only: the chosen GPU's driver is saved in this file, so the next launch loads only that driver
@@ -81,6 +90,8 @@ struct GraphicsDevice
     // True if a frame can redraw only the parts that changed, over an earlier frame that's still in the image
     // Direct3D 11 sets it in Init, since it depends on the driver
     bool                supports_partial_redraw;
+    // Filled in by Init; Vulkan only
+    GPUDevice           gpu;
 
     // Starts the API on the window and sets ResourceManager to this API's
     // Returns false if the API or a GPU for it isn't available, so the caller can try another API

@@ -13,16 +13,6 @@ namespace kraft::r {
 
 struct ResourceManager* ResourceManager = nullptr;
 
-static PhysicalDeviceFormatSpecs g_format_specs;
-
-void ResourceManager::SetPhysicalDeviceFormatSpecs(const PhysicalDeviceFormatSpecs& specifications) {
-    g_format_specs = specifications;
-}
-
-const PhysicalDeviceFormatSpecs& ResourceManager::GetPhysicalDeviceFormatSpecs() const {
-    return g_format_specs;
-}
-
 BufferView ResourceManager::CreateTempBuffer(u64 size) {
     return this->AllocateFrameMemory(size, 128, BUFFER_USAGE_FLAGS_TRANSFER_SRC | BUFFER_USAGE_FLAGS_TRANSFER_DST);
 }
@@ -85,8 +75,7 @@ template <typename T> static Handle<TextureSampler> FindTextureSampler(const Poo
 
 // Works out the area ReadTextureData reads: the whole texture when `description` doesn't give one
 // Returns false if the texture's handle isn't valid or OutBuffer is too small
-template <typename T>
-static bool TextureAreaToRead(const Pool<T, Texture>* pool, const ReadTextureDataDescription& description, u32* out_width, u32* out_height, u32* out_row_size) {
+template <typename T> static bool TextureAreaToRead(const Pool<T, Texture>* pool, const ReadTextureDataDescription& description, u32* out_width, u32* out_height, u32* out_row_size) {
     const Texture* texture = pool->GetAuxiliaryData(description.SrcTexture);
     if (!texture) {
         KERROR("[TextureAreaToRead]: The texture handle isn't valid");
